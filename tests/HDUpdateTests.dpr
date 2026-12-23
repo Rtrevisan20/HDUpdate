@@ -117,6 +117,7 @@ end;
 
 function TFakeView.ShowErrorMessage(Message: string): Boolean;
 begin
+  GEvents := GEvents + 'pergunta;';
   Result := Retries > 0;
   Dec(Retries);
   if Result and Assigned(OnRetry) then
@@ -675,8 +676,19 @@ begin
     LText := Signed('App/1', '1.1.18');
     MakeZip(['a.dll', 'novo'], LText, THDSignature.Sign(TEncoding.UTF8.GetBytes(LText), LPriv));
     Check((RunNet('1.1.20', '1.1.19') <> '') and (Get('a.dll') = 'antigo'), 'assinado com outra versao: recusa');
+    Check(GEvents = 'baixa;erro;', 'assinado com outra versao: so o motivo, sem tentar de novo: ' + GEvents);
     MakeZip(['a.dll', 'novo']);
     Check((RunNet('1.1.20', '1.1.19') <> '') and (Get('a.dll') = 'antigo'), 'sem assinatura: recusa');
+    Check(GEvents = 'baixa;erro;', 'sem assinatura: so o motivo, sem tentar de novo: ' + GEvents);
+    MakeZip(['a.dll', 'novo'], LText, 'lixo');
+    RunNet('1.1.20', '1.1.19');
+    Check(GEvents = 'baixa;erro;', 'assinatura invalida: so o motivo, sem tentar de novo: ' + GEvents);
+    GEvents := '';
+    Run(['&ALL'], False, TFakeView.Create);
+    Check(GEvents = 'erro;', 'UpdateFromFile recusado: so o motivo: ' + GEvents);
+    TFile.WriteAllText(GZip, 'isto nao e um zip');
+    RunNet('1.1.20', '1.1.19');
+    Check(GEvents = 'baixa;pergunta;', 'download corrompido: oferece nova tentativa: ' + GEvents);
     Check(NewCheck('1.1.19').CheckUpdate, 'volta que falhou nao ignora o aviso');
   finally
     GKeys := nil;

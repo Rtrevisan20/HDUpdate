@@ -78,6 +78,7 @@ type
     FHistory          : TUpdateHistory;
     function  FindRevertRelease(out ARelease: TGitHubRelease): Boolean;
     procedure SaveHistory;
+    procedure Reject(const AText: string);
   protected
     FInternet        : IModelInternet;
     FExpectedVersion : TFileVersion; // versao anunciada pela release/ini
@@ -297,8 +298,14 @@ begin
         Exit(True);
       end;
 
+  Reject(FConsts.Consts.RevertInvalid + FRevertVersion);
+end;
+
+// Recusa definitiva: baixar o mesmo pacote de novo daria o mesmo erro
+procedure TUpdater.Reject(const AText: string);
+begin
   FRejected := True;
-  SyncMessageError(FConsts.Consts.RevertInvalid + FRevertVersion);
+  SyncMessageError(AText);
 end;
 
 procedure TUpdater.SaveHistory;
@@ -673,7 +680,7 @@ begin
     end;
   if not Result then
   begin
-    SyncMessageError(FConsts.Consts.SignatureInvalid + cSIGNATURE);
+    Reject(FConsts.Consts.SignatureInvalid + cSIGNATURE);
     Exit;
   end;
 
@@ -697,7 +704,7 @@ begin
   if Result and (FUpdateFile = '') then
     Result := LVersion = FExpectedVersion;
   if not Result then
-    SyncMessageError(FConsts.Consts.PackageMismatch + LApp + ' ' + LVersionText);
+    Reject(FConsts.Consts.PackageMismatch + LApp + ' ' + LVersionText);
 end;
 
 // Confere os arquivos com o manifest. Arquivo que nao esta no manifest reprova;
@@ -791,7 +798,10 @@ begin
       LBytes := ReadEntry(LZipFile, cMANIFEST);
       if Length(LBytes) = 0 then
       begin
-        SyncMessageError(FConsts.Consts.HashUnavailable + cMANIFEST);
+        if Length(FPublicKeys) > 0 then
+          Reject(FConsts.Consts.HashUnavailable + cMANIFEST)
+        else
+          SyncMessageError(FConsts.Consts.HashUnavailable + cMANIFEST);
         Exit(False);
       end;
       LManifest := TEncoding.UTF8.GetString(LBytes);
@@ -871,6 +881,7 @@ function TUpdater.Unpacking: Boolean;
 var
   LFileName: string;
 begin
+  FRejected := False;
   FRolledBackFiles.Clear;
   // View
   SyncView(
@@ -886,7 +897,7 @@ begin
   // Um .exe solto nao tem manifest, entao nao ha assinatura para conferir
   if FIsExe and (Length(FPublicKeys) > 0) then
   begin
-    SyncMessageError(FConsts.Consts.SignatureInvalid + ExtractFileName(LFileName));
+    Reject(FConsts.Consts.SignatureInvalid + ExtractFileName(LFileName));
     if FUpdateFile = '' then
       DeleteFiles;
     Exit(False);
@@ -948,7 +959,9 @@ begin
 
   //Unpacking
   if not Unpacking then
-    if SyncErrorMessage(FConsts.Consts.CorruptedFilesError) then
+    if FRejected then
+      Exit(TUpdateResult.Fail)
+    else if SyncErrorMessage(FConsts.Consts.CorruptedFilesError) then
       Exit(TUpdateResult.TryAgain)
     else
       Exit(TUpdateResult.Fail);
@@ -1024,7 +1037,7 @@ begin
           TryAgain := False;
           Done;
         end else
-          TryAgain := SyncErrorMessage(FConsts.Consts.CorruptedFilesError);
+          TryAgain := not FRejected and SyncErrorMessage(FConsts.Consts.CorruptedFilesError);
       until not TryAgain;
     finally
       SyncCloseView;
