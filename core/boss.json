@@ -7,6 +7,6 @@
 	"browsingpath": "",
 	"projects": [],
 	"dependencies": {
-		"github.com/rtrevisan20/hdmessagedlg": "^1.2.3"
+		"github.com/rtrevisan20/hdmessagedlg": "^2.1.0"
 	}
 }

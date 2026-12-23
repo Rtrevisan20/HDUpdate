@@ -33,15 +33,31 @@ unit HDUpdate.View.Utils;
 interface
 
 uses
+  HDMessageDlg.Interfaces,
   HDUpdate.Core.Types;
 
 procedure FMXUpdate(const UpdateInfo: TUpdateInfo);
 procedure FMXUpdateFromFile(const UpdateInfo: TUpdateInfo; FileName: string);
+// Mensagem com os botoes no idioma escolhido em .Language()
+function NewMessageDlg: IHDMessageDlg;
 
 implementation
 
 uses
-  HDUpdate.View.Update.Thread;
+  HDMessageDlg,
+  HDUpdate.Language.Consts.Factory,
+  HDUpdate.View.Update.Thread,
+  System.SysUtils;
+
+// Nao usa THDMessageDlg.DefaultLanguage: ele mudaria tambem as mensagens do proprio app
+function NewMessageDlg: IHDMessageDlg;
+begin
+  Result := THDMessageDlg.New;
+  if SameText(TFactoryConsts.Global.GetLanguage, 'en-US') then
+    Result.MsgLanguage(lgEnglish)
+  else
+    Result.MsgLanguage(lgPortuguese);
+end;
 
 procedure FMXUpdate(const UpdateInfo: TUpdateInfo);
 begin

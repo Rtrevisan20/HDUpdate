@@ -112,7 +112,8 @@ type
 implementation
 
 uses
-  HDUpdate.Language.Consts.Factory;
+  HDUpdate.Language.Consts.Factory,
+  HDUpdate.View.Utils;
 
 {$R *.fmx}
 
@@ -215,7 +216,7 @@ end;
 function TViewUpdate.ShowErrorMessage(Message: string): Boolean;
 begin
   FConsts := TFactoryConsts.Global.Consts;
-  Msg     := THDMessageDlg.New;
+  Msg     := NewMessageDlg;
   Result  := MSG
               .MsgTitle(FConsts.MsgTitle)
               .MsgQuestion('')
@@ -228,7 +229,7 @@ end;
 procedure TViewUpdate.ShowMessage(Message: string);
 begin
   FConsts := TFactoryConsts.Global.Consts;
-  Msg := THDMessageDlg.New;
+  Msg := NewMessageDlg;
   Msg
     .MsgTitle(FConsts.MsgTitle)
     .MsgQuestion('')
@@ -241,7 +242,7 @@ end;
 procedure TViewUpdate.ShowMessageError(Message: string);
 begin
   FConsts := TFactoryConsts.Global.Consts;
-  Msg     := THDMessageDlg.New;
+  Msg     := NewMessageDlg;
   MSG
     .MsgTitle(FConsts.MsgTitle)
     .MsgQuestion('')

@@ -1,11 +1,12 @@
 {
-  "name": "hdupdate",
-  "description": "HDUpdate - Auto-update library for Delphi applications",
-  "version": "0.3.0",
-  "homepage": "https://github.com/rtrevisan20/hdupdate",
-  "mainsrc": "core/src",
-  "projects": [],
-  "dependencies": {
-    "github.com/rtrevisan20/hdmessagedlg": "^1.2.3"
-  }
+	"name": "hdupdate",
+	"description": "HDUpdate - Auto-update library for Delphi applications",
+	"version": "0.4.0",
+	"homepage": "https://github.com/rtrevisan20/hdupdate",
+	"mainsrc": "core/src",
+	"browsingpath": "",
+	"projects": [],
+	"dependencies": {
+		"github.com/rtrevisan20/hdmessagedlg": "^2.1.0"
+	}
 }

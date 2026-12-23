@@ -23,7 +23,7 @@ boss install github.com/Rtrevisan20/HDUpdate
 
 ## 🤝 Dependências
 
-- [HDmessageDlg](https://github.com/Rtrevisan20/HDMessageDlg)
+- [HDmessageDlg](https://github.com/Rtrevisan20/HDMessageDlg) 2.1.0 ou superior
 
 ## Todos Parâmetros disponíveis
 
@@ -52,7 +52,7 @@ begin
     .VerifyExtractedFiles(True)     // True = Valida hash dos arquivos extraídos via manifest.json (padrão: False)
     .AppId('MeuApp')                // Nome do app no manifest assinado (GenerateManifest --app); também separa os dados de cada app no computador
     .PublicKeys(['chave pública'])  // Exige zip assinado por uma destas chaves (padrão: vazio = desligado)
-    .Language('pt-BR');             // Idioma: 'pt-BR', 'en-US' (padrão: pt-BR)
+    .Language('pt-BR');             // Idioma das telas, mensagens e botões: 'pt-BR', 'en-US' (padrão: pt-BR)
 end;
 ```
 

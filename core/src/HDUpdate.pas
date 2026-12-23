@@ -188,7 +188,7 @@ end;
 
 procedure THDUpdate.UpdateProc(UpdateAviable: Boolean; Version: TFileVersion);
 begin
-  MSG     := THDMessageDlg.New;
+  MSG     := NewMessageDlg;
   FMessages := FFactoryConsts.Consts;
 
   if FModelCheck.CheckFailed then
@@ -218,7 +218,7 @@ end;
 
 procedure THDUpdate.CheckStandalone(UpdateAviable: Boolean; Version: TFileVersion);
 begin
-  MSG     := THDMessageDlg.New;
+  MSG     := NewMessageDlg;
   FMessages := FFactoryConsts.Consts;
 
   if FModelCheck.CheckFailed then
@@ -307,7 +307,7 @@ begin
      not (LVersion < LInfo.ActualVersion) then
   begin
     FMessages := FFactoryConsts.Consts;
-    MSG := THDMessageDlg.New;
+    MSG := NewMessageDlg;
     MSG.MsgTitle(FMessages.MsgTitle)
      .MsgQuestion('')
      .MsgBody(FMessages.RevertInvalid + AVersion)
