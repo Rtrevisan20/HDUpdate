@@ -15,9 +15,11 @@ uses
   HDUpdate.Core.Commons,
   HDUpdate.Core.Types,
   HDUpdate.Core.Interfaces,
+  HDUpdate.Core.Signature,
   HDUpdate.Core.Check,
   HDUpdate.Core.Updater,
   HDUpdate.Internet,
+  HDUpdate.Language.Consts.Factory,
   HDUpdate.Internet.Interfaces;
 
 type
@@ -49,6 +51,7 @@ type
   public
     DoneCount: Integer;
     function TryDownload: Boolean;
+    function TryUnpack(const AVersion: string): Boolean;
   end;
 
   // Done real, sem abrir processo: registra a ordem entre mensagem e lancamento
@@ -62,6 +65,8 @@ type
 var
   GFailures: Integer = 0;
   GEvents: string;
+  GMessage: string;
+  GKeys: TStringArray; // chaves publicas usadas pelo Run
   GRoot, GZip: string;
 
 { TFakeView }
@@ -73,7 +78,7 @@ procedure TFakeView.SetPngResource(const Value: string); begin end;
 procedure TFakeView.SetModel(Model: IUpdateModel); begin end;
 procedure TFakeView.SetUpdateState(Value: TUpdateState); begin end;
 procedure TFakeView.SetUpdateLog(aLog: string); begin end;
-procedure TFakeView.ShowMessage(Message: string); begin GEvents := GEvents + 'msg;'; end;
+procedure TFakeView.ShowMessage(Message: string); begin GEvents := GEvents + 'msg;'; GMessage := Message; end;
 procedure TFakeView.Progress(Progress, Length: Integer); begin end;
 procedure TFakeView.Close; begin end;
 procedure TFakeView.Show; begin end;
@@ -106,6 +111,12 @@ end;
 function TTestUpdater.TryDownload: Boolean;
 begin
   Result := Download;
+end;
+
+function TTestUpdater.TryUnpack(const AVersion: string): Boolean;
+begin
+  FExpectedVersion := TFileVersion.Create(AVersion);
+  Result := Unpacking;
 end;
 
 { TLaunchUpdater }
@@ -151,7 +162,7 @@ begin
 end;
 
 // AFiles: pares nome, conteudo
-procedure MakeZip(const AFiles: array of string; const AManifest: string = '');
+procedure MakeZip(const AFiles: array of string; const AManifest: string = ''; const ASignature: string = '');
 var
   LZip: TZipFile;
   I: Integer;
@@ -167,6 +178,8 @@ begin
     end;
     if AManifest <> '' then
       LZip.Add(TEncoding.UTF8.GetBytes(AManifest), 'manifest.json');
+    if ASignature <> '' then
+      LZip.Add(TEncoding.ASCII.GetBytes(ASignature), 'manifest.sig');
   finally
     LZip.Free;
   end;
@@ -201,6 +214,9 @@ begin
   LInfo.RootPath := 'sandbox';
   LInfo.ExtractNames := ANames;
   LInfo.VerifyExtractedFiles := AVerify;
+  LInfo.PublicKeys := GKeys;
+  LInfo.AppId := 'App1';
+  LInfo.ActualVersion := TFileVersion.Create('1.1.0');
   LUpdater := TTestUpdater.Create(LView, LInfo);
   try
     try
@@ -274,6 +290,117 @@ begin
   Check((Get('a.dll') = 'novo') and (Get('sub\b.dll') = 'y'), 'manifest correto: arquivos novos');
 end;
 
+procedure TestLockedFile;
+var
+  LLock: TFileStream;
+begin
+  Writeln('Arquivo em uso');
+  Reset;
+  Put('a.dll', 'antigo');
+  Put('b.dll', 'antigo');
+  MakeZip(['a.dll', 'novo', 'b.dll', 'novo']);
+  LLock := TFileStream.Create(GRoot + 'b.dll', fmOpenRead or fmShareExclusive);
+  try
+    Check(Run(['&ALL'], False, TFakeView.Create) = 0, 'arquivo travado: nao conclui');
+  finally
+    LLock.Free;
+  end;
+  Check((Get('a.dll') = 'antigo') and (Get('b.dll') = 'antigo'), 'arquivo travado: originais restaurados');
+
+  MakeZip(['../fora.dll', 'x']);
+  Check(Run(['&ALL'], False, TFakeView.Create) = 0, 'caminho com ..: recusa');
+  Check(not FileExists(GRoot + '..\fora.dll'), 'caminho com ..: nada gravado fora da pasta');
+end;
+
+procedure TestSignature;
+var
+  LPriv, LPub, LPriv2, LPub2, LText: string;
+
+  function Signed(const AApp, AVersion: string): string;
+  begin
+    Result := Manifest(['a.dll', 'novo']).Replace('{"files"',
+      Format('{"app":"%s","appVersion":"%s","files"', [AApp, AVersion]));
+  end;
+
+  procedure Refused(const AName: string);
+  begin
+    Check((Run(['&ALL'], False, TFakeView.Create) = 0) and (Get('a.dll') = 'antigo'), AName + ': recusa');
+  end;
+
+  function Unpack(const AVersion: string): Boolean;
+  var
+    LInfo: TUpdateInfo;
+    LUpdater: TTestUpdater;
+    LView: IUpdateView;
+  begin
+    LView := TFakeView.Create;
+    LInfo := Default(TUpdateInfo);
+    LInfo.UseReleases := True;
+    LInfo.RootPath := 'sandbox';
+    LInfo.ExtractNames := ['&ALL'];
+    LInfo.PublicKeys := [LPub];
+    TFile.Copy(GZip, ExtractFilePath(ParamStr(0)) + 'Update.zip', True);
+    LUpdater := TTestUpdater.Create(LView, LInfo);
+    try
+      Result := LUpdater.TryUnpack(AVersion);
+    finally
+      LUpdater.Free;
+      System.SysUtils.DeleteFile(ExtractFilePath(ParamStr(0)) + 'Update.zip');
+    end;
+  end;
+
+begin
+  Writeln('Assinatura');
+  THDSignature.NewKeyPair(LPriv, LPub);
+  THDSignature.NewKeyPair(LPriv2, LPub2);
+  Reset;
+  Put('a.dll', 'antigo');
+  GKeys := [LPub];
+  try
+    LText := Signed('App1', '1.2.0');
+
+    MakeZip(['a.dll', 'novo'], LText);
+    Refused('sem assinatura');
+    MakeZip(['a.dll', 'novo'], LText, 'lixo');
+    Refused('assinatura malformada');
+    MakeZip(['a.dll', 'novo'], LText, THDSignature.Sign(TEncoding.UTF8.GetBytes(LText), LPriv2));
+    Refused('assinado com outra chave');
+    MakeZip(['a.dll', 'novo'], LText + ' ', THDSignature.Sign(TEncoding.UTF8.GetBytes(LText), LPriv));
+    Refused('manifest alterado');
+    MakeZip(['a.dll', 'trocado'], LText, THDSignature.Sign(TEncoding.UTF8.GetBytes(LText), LPriv));
+    Refused('arquivo trocado');
+    MakeZip(['a.dll', 'novo', 'extra.dll', 'x'], LText, THDSignature.Sign(TEncoding.UTF8.GetBytes(LText), LPriv));
+    Refused('arquivo acrescentado');
+
+    LText := Signed('App2', '1.2.0');
+    MakeZip(['a.dll', 'novo'], LText, THDSignature.Sign(TEncoding.UTF8.GetBytes(LText), LPriv));
+    Refused('pacote de outro app');
+    LText := Signed('App1', '1.0.0');
+    MakeZip(['a.dll', 'novo'], LText, THDSignature.Sign(TEncoding.UTF8.GetBytes(LText), LPriv));
+    Refused('versao menor que a atual');
+    LText := Manifest(['a.dll', 'novo']);
+    MakeZip(['a.dll', 'novo'], LText, THDSignature.Sign(TEncoding.UTF8.GetBytes(LText), LPriv));
+    Refused('assinado sem app e versao');
+
+    LText := Signed('App1', '1.2.0');
+    MakeZip(['a.dll', 'novo'], LText, THDSignature.Sign(TEncoding.UTF8.GetBytes(LText), LPriv));
+    GKeys := [''];
+    Refused('chave publica vazia');
+    Check(not Unpack('1.3.0'), 'pacote antigo anunciado como novo: recusa');
+    Check(Get('a.dll') = 'antigo', 'pacote antigo anunciado como novo: original intacto');
+    Check(Unpack('1.2.0'), 'versao igual a anunciada: aceita');
+
+    Put('a.dll', 'antigo');
+    GKeys := [LPub2, LPub];
+    Check((Run(['&ALL'], False, TFakeView.Create) = 1) and (Get('a.dll') = 'novo'), 'valido com a segunda chave: aceita');
+
+    TFile.WriteAllText(GZip, 'MZ instalador solto');
+    Check(Run(['&ALL'], False, TFakeView.Create) = 0, '.exe solto com PublicKeys: recusa');
+  finally
+    GKeys := nil;
+  end;
+end;
+
 procedure TestRetryLoop;
 var
   LView: TFakeView;
@@ -287,7 +414,7 @@ begin
   Check(Run(['&ALL'], False, LView) = 1, 'falha e depois sucesso: Done uma unica vez');
 end;
 
-procedure TestDone(const AName: string; ALaunchOk: Boolean; const AExpected: string);
+procedure TestDone(const AName, AExe: string; ALaunchOk: Boolean; const AExpected, AMessage: string);
 var
   LInfo: TUpdateInfo;
   LUpdater: TLaunchUpdater;
@@ -298,12 +425,15 @@ begin
   LInfo.UseReleases := True;
   LInfo.RootPath := 'sandbox';
   LInfo.ExtractNames := ['&ALL'];
+  LInfo.ExeUpdateApp := AExe;
   GEvents := '';
+  GMessage := '';
   LUpdater := TLaunchUpdater.Create(LView, LInfo);
   try
     LUpdater.LaunchOk := ALaunchOk;
     LUpdater.UpdateFromFile(AName);
     Check(GEvents = AExpected, ExtractFileExt(AName) + ': ordem ' + GEvents);
+    Check(GMessage = AMessage, ExtractFileExt(AName) + ' abrindo ' + ExtractFileName(AExe) + ': mensagem certa');
     Check(LUpdater.RestartApp = ALaunchOk, ExtractFileExt(AName) + ': so encerra o app se abriu o novo');
   finally
     LUpdater.Free;
@@ -311,13 +441,19 @@ begin
 end;
 
 procedure TestLaunchOrder;
+var
+  LSelf, LRestart, LInstaller: string;
 begin
+  LSelf := ExtractFileName(ParamStr(0));
+  LRestart := TFactoryConsts.Global.Consts.DoneMessageRestart;
+  LInstaller := TFactoryConsts.Global.Consts.InstallerReady;
   Writeln('Conclusao');
   Reset;
   MakeZip(['a.dll', 'novo']);
-  TestDone(GZip, True, 'msg;abre;');
-  TestDone(ParamStr(0), True, 'msg;abre;');
-  TestDone(GZip, False, 'msg;abre;erro;');
+  TestDone(GZip, LSelf, True, 'msg;abre;', LRestart);
+  TestDone(GZip, 'Setup.exe', True, 'msg;abre;', LInstaller);
+  TestDone(ParamStr(0), LSelf, True, 'msg;abre;', LInstaller);
+  TestDone(GZip, LSelf, False, 'msg;abre;erro;', LRestart);
 end;
 
 procedure TestVersion;
@@ -397,6 +533,8 @@ begin
     TestExtraction;
     TestRollback;
     TestManifest;
+    TestLockedFile;
+    TestSignature;
     TestRetryLoop;
     TestLaunchOrder;
     TestVersion;

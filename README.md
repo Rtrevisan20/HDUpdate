@@ -132,8 +132,57 @@ contra o `manifest.json` + raiz do zip (pode ser gerado com `tools\GenerateManif
 A atualização é **recusada**, e os arquivos originais são restaurados, quando o zip não tem
 manifest, quando um hash não confere ou quando um arquivo extraído não está no manifest.
 
+**`.PublicKeys([...])` e `.AppId(...)`** (opcionais): exigem manifest **assinado**. Veja
+[Manifest assinado](#manifest-assinado).
+
 **Timeouts HTTP** (opcional): variáveis globais da unit `HDUpdate.Internet`, em milissegundos:
 `HttpConnectionTimeout` (padrão 15000) e `HttpResponseTimeout` (padrão 60000, por leitura).
+
+## Manifest assinado
+
+Os hashes detectam arquivo corrompido, mas quem invadir a conta do GitHub pode trocar o zip e
+os hashes juntos. Com o manifest assinado, o app só aceita pacotes gerados por quem tem a chave
+privada. Não é preciso certificado digital: a assinatura é ECDSA P-256, nativa do Windows.
+
+**1. Crie as chaves, uma única vez por app:**
+
+```sh
+GenerateManifest --new-key meuapp
+```
+
+- `meuapp.private`: fica só com você, com backup offline. **Nunca** publique, coloque no
+  repositório ou use em CI. Se perder a chave, os apps já instalados deixam de aceitar atualizações.
+- `meuapp.public`: vai no código do app.
+
+**2. Configure o app:**
+
+```delphi
+GlobalUpdate
+  .ActualVersion('1.1.0')
+  .AppId('MeuApp')
+  .PublicKeys(['conteúdo de meuapp.public']);
+```
+
+**3. A cada versão, assine o zip e publique:**
+
+```sh
+GenerateManifest App.zip --app MeuApp --version 1.2.0 --sign meuapp.private
+```
+
+A atualização é recusada, sem alterar nenhum arquivo, quando:
+
+- a assinatura falta ou não confere, ou algum arquivo foi trocado, acrescentado ou removido;
+- `--app` é diferente do `AppId`;
+- `--version` é diferente da versão anunciada (tag da release ou `Version` do `updates.ini`)
+  ou menor que a `ActualVersion`.
+
+Observações:
+
+- `PublicKeys` já ativa a validação dos arquivos; `VerifyExtractedFiles` não é necessário.
+- Um instalador `.exe` solto é recusado, porque não tem manifest. Publique-o dentro de um zip e
+  informe o nome dele em `ExeUpdateApp`.
+- Para trocar de chave, publique antes uma versão com as duas chaves públicas na lista.
+- A proteção vale a partir da versão instalada que já contém a chave pública.
 
 ## Testes
 

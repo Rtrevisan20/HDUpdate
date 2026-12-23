@@ -91,6 +91,9 @@ type
     // Asset type preference (Item 10)
     AssetType       : TAssetType;
     VersionUpdate   : string;
+    // Manifest assinado: com PublicKeys preenchido, so aceita zip assinado
+    AppId           : string;
+    PublicKeys      : TStringArray;
   end;
 
 

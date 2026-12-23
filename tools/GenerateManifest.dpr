@@ -7,161 +7,235 @@ program GenerateManifest;
 uses
   System.SysUtils,
   System.Classes,
+  System.DateUtils,
   System.IOUtils,
   System.Hash,
   System.JSON,
-  System.Zip;
+  System.Zip,
+  HDUpdate.Core.Types in '..\core\src\core\HDUpdate.Core.Types.pas',
+  HDUpdate.Core.Signature in '..\core\src\core\HDUpdate.Core.Signature.pas';
 
-var
-  LZipFile      : TZipFile;
-  LZipNew       : TZipFile;
-  LManifest     : TJSONObject;
-  LFilesObj     : TJSONObject;
-  LFileName     : string;
-  LHash         : string;
-  LStream       : TStream;
-  LHeader       : TZipHeader;
-  LOutputFile   : string;
-  LManifestBytes: TBytes;
-  LTempZip      : string;
-  LInject       : Boolean;
-  LHasManifest  : Boolean;
-  i: Integer;
+const
+  cMANIFEST  = 'manifest.json';
+  cSIGNATURE = 'manifest.sig';
+  cPRIVATE   = '.private';
+  cPUBLIC    = '.public';
 
-  // Detecta manifest.json em qualquer nivel do zip (raiz ou subpasta)
-  function ZipHasManifest(const AZip: TZipFile): Boolean;
-  var
-    j: Integer;
-  begin
-    Result := False;
-    for j := 0 to AZip.FileCount - 1 do
-      if SameText(ExtractFileName(AZip.FileName[j]), 'manifest.json') then
-        Exit(True);
-  end;
+type
+  EUsage = class(Exception);
 
+procedure ShowUsage;
 begin
+  WriteLn('Injetar manifest.json no zip:');
+  WriteLn('  GenerateManifest <arquivo.zip>');
+  WriteLn('Gerar apenas o arquivo externo:');
+  WriteLn('  GenerateManifest <arquivo.zip> <manifest.json>');
+  WriteLn('Criar um par de chaves (uma unica vez por app):');
+  WriteLn('  GenerateManifest --new-key <nome>');
+  WriteLn('Injetar manifest assinado no zip:');
+  WriteLn('  GenerateManifest <arquivo.zip> --app <nome> --version <x.y.z> --sign <nome.private>');
+end;
+
+procedure NewKey(const AName: string);
+var
+  LPrivate, LPublic: string;
+begin
+  // Sobrescrever a chave privada impediria os apps ja instalados de atualizar
+  if FileExists(AName + cPRIVATE) or FileExists(AName + cPUBLIC) then
+    raise Exception.Create('Ja existe uma chave com este nome: ' + AName);
+  THDSignature.NewKeyPair(LPrivate, LPublic);
+  TFile.WriteAllText(AName + cPRIVATE, LPrivate, TEncoding.ASCII);
+  TFile.WriteAllText(AName + cPUBLIC, LPublic, TEncoding.ASCII);
+  WriteLn('Chave privada: ' + AName + cPRIVATE);
+  WriteLn('  Guarde com backup offline. Nunca publique nem coloque no repositorio.');
+  WriteLn('Chave publica: ' + AName + cPUBLIC);
+  WriteLn('  Use no app: .PublicKeys([''' + LPublic + '''])');
+end;
+
+// Manifest e assinatura anteriores: nao entram nos hashes e sao substituidos
+function IsControlFile(const AName: string): Boolean;
+begin
+  Result := SameText(AName, cMANIFEST) or SameText(AName, cSIGNATURE);
+end;
+
+function BuildManifest(AZip: TZipFile; const AApp, AVersion: string): TBytes;
+var
+  LManifest, LFiles: TJSONObject;
+  LStream: TStream;
+  LHeader: TZipHeader;
+  LName, LHash: string;
+  I: Integer;
+begin
+  LManifest := TJSONObject.Create;
   try
-    // Novo : 1 parametro -> calcula os hashes e INJETA o manifest.json dentro do zip
-    // Antigo: 2 parametros -> grava o manifest como arquivo externo (compatibilidade)
-    LInject := (ParamCount = 1);
-    if not (LInject or (ParamCount = 2)) then
+    LManifest.AddPair('version', '1.0'); // versao do formato do manifest
+    if AApp <> '' then
     begin
-      WriteLn('Uso 1: GenerateManifest <arquivo.zip>                   (injeta manifest.json dentro do zip)');
-      WriteLn('Uso 2: GenerateManifest <arquivo.zip> <manifest.json>   (gera apenas o arquivo externo)');
-      ExitCode := 1;
-      Exit;
+      LManifest.AddPair('app', AApp);
+      LManifest.AddPair('appVersion', AVersion);
     end;
+    LManifest.AddPair('generated', DateToISO8601(TTimeZone.Local.ToUniversalTime(Now)));
+    LFiles := TJSONObject.Create;
+    LManifest.AddPair('files', LFiles);
 
-    LZipFile  := TZipFile.Create;
-    LManifest := TJSONObject.Create;
-    LFilesObj := TJSONObject.Create;
+    for I := 0 to AZip.FileCount - 1 do
+    begin
+      LName := AZip.FileName[I];
+      if IsControlFile(LName) or LName.EndsWith('/') then
+        Continue;
+      if LName.EndsWith(cPRIVATE, True) then
+        raise Exception.Create('O zip contem uma chave privada: ' + LName);
+
+      AZip.Read(I, LStream, LHeader);
+      try
+        LStream.Position := 0;
+        LHash := THashSHA2.GetHashString(LStream).ToLower;
+      finally
+        LStream.Free;
+      end;
+      LFiles.AddPair(LName, 'sha256:' + LHash);
+      WriteLn('  ' + LName + ' -> sha256:' + LHash);
+    end;
+    WriteLn('Total de arquivos no manifest: ' + LFiles.Count.ToString);
+
+    // UTF-8 sem BOM. A assinatura e calculada sobre exatamente estes bytes
+    Result := TEncoding.UTF8.GetBytes(LManifest.Format);
+  finally
+    LManifest.Free;
+  end;
+end;
+
+// Copia o zip para um temporario com o novo manifest e so entao troca o original
+procedure Inject(const AZipName: string; const AManifest: TBytes; const ASignature: string);
+var
+  LSource, LTarget: TZipFile;
+  LStream: TStream;
+  LHeader: TZipHeader;
+  LTemp: string;
+  I: Integer;
+begin
+  LTemp := AZipName + '.' + TGUID.NewGuid.ToString + '.tmp';
+  try
+    LSource := TZipFile.Create;
+    LTarget := TZipFile.Create;
     try
-      LZipFile.Open(ParamStr(1), TZipMode.zmRead);
-
-      WriteLn('Gerando manifest para: ' + ParamStr(1));
-      WriteLn('Arquivos no zip: ' + LZipFile.FileCount.ToString);
-
-      for i := 0 to LZipFile.FileCount - 1 do
+      LSource.Open(AZipName, zmRead);
+      LTarget.Open(LTemp, zmWrite);
+      for I := 0 to LSource.FileCount - 1 do
       begin
-        LFileName := LZipFile.FileName[i];
-        // O proprio manifest.json nao entra na lista de hashes
-        if SameText(ExtractFileName(LFileName), 'manifest.json') then
+        if IsControlFile(LSource.FileName[I]) or LSource.FileName[I].EndsWith('/') then
           Continue;
-        // Entrada de diretorio (termina com '/'): nada a hashear nem a copiar
-        if LFileName.EndsWith('/') then
-          Continue;
-
-        LZipFile.Read(LFileName, LStream, LHeader);
+        LSource.Read(I, LStream, LHeader);
         try
           LStream.Position := 0;
-          LHash := THashSHA2.GetHashString(LStream).ToLower;
+          LTarget.Add(LStream, LSource.FileName[I], TZipCompression(LHeader.CompressionMethod));
         finally
           LStream.Free;
         end;
-        LFilesObj.AddPair(LFileName, 'sha256:' + LHash);
-        WriteLn('  ' + LFileName + ' -> sha256:' + LHash);
       end;
-
-      LManifest.AddPair('version', '1.0');
-      LManifest.AddPair('generated', FormatDateTime('YYYY-MM-DD"T"HH:NN:SS"Z"', Now));
-      LManifest.AddPair('files', LFilesObj);
-      // UTF-8 sem BOM: o componente le o manifest com TEncoding.UTF8 e faz ParseJSONValue
-      LManifestBytes := TEncoding.UTF8.GetBytes(LManifest.Format);
-
-      WriteLn('');
-      if LInject then
-      begin
-        LHasManifest := ZipHasManifest(LZipFile);
-
-        if not LHasManifest then
-        begin
-          // Simples: reabre em zmReadWrite e anexa o manifest ao final do zip
-          LZipFile.Close;
-          LZipFile.Open(ParamStr(1), TZipMode.zmReadWrite);
-          LZipFile.Add(LManifestBytes, 'manifest.json', TZipCompression.zcDeflate);
-          LZipFile.Close;  // fecha gravando o zip atualizado
-          WriteLn('manifest.json injetado dentro do zip: ' + ParamStr(1));
-        end
-        else
-        begin
-          // Zip ja contem manifest.json (re-execucao): reconstrui o zip em temp
-          // sem o manifest antigo + novo manifest, e substitui o original so
-          // depois de gravar/fechar o novo com sucesso.
-          WriteLn('Zip ja contem manifest.json -> reconstruindo com o manifest atualizado');
-          LZipNew := TZipFile.Create;
-          LTempZip := TPath.Combine(TPath.GetTempPath, TGUID.NewGuid.ToString + '.zip');
-          try
-            if FileExists(LTempZip) then
-              TFile.Delete(LTempZip);
-            LZipNew.Open(LTempZip, TZipMode.zmWrite);
-            for i := 0 to LZipFile.FileCount - 1 do
-            begin
-              LFileName := LZipFile.FileName[i];
-              if SameText(ExtractFileName(LFileName), 'manifest.json') then
-                Continue;
-              if LFileName.EndsWith('/') then
-                Continue;
-              LZipFile.Read(i, LStream, LHeader);
-              try
-                LStream.Position := 0;
-                LZipNew.Add(LStream, LFileName, TZipCompression(LHeader.CompressionMethod));
-              finally
-                LStream.Free;
-              end;
-            end;
-            LZipNew.Add(LManifestBytes, 'manifest.json', TZipCompression.zcDeflate);
-            LZipNew.Close;
-            LZipNew.Free;
-            LZipNew := nil;
-
-            // Fecha o origem antes de substituir o arquivo
-            LZipFile.Close;
-            LZipFile.Free;
-            LZipFile := nil;
-            TFile.Delete(ParamStr(1));
-            TFile.Move(LTempZip, ParamStr(1));
-            WriteLn('manifest.json atualizado dentro do zip: ' + ParamStr(1));
-          finally
-            if Assigned(LZipNew) then
-              LZipNew.Free;
-            // LZipFile pode ter sido fechado/liberado acima; Free em nil e seguro
-            LZipFile.Free;
-          end;
-        end;
-      end
-      else
-      begin
-        LOutputFile := ParamStr(2);
-        TFile.WriteAllText(LOutputFile, LManifest.Format, TEncoding.UTF8);
-        WriteLn('Manifest salvo em: ' + LOutputFile);
-      end;
-
-      WriteLn('Total de arquivos no manifest: ' + LFilesObj.Count.ToString);
+      LTarget.Add(AManifest, cMANIFEST, zcDeflate);
+      if ASignature <> '' then
+        LTarget.Add(TEncoding.ASCII.GetBytes(ASignature), cSIGNATURE, zcDeflate);
+      LTarget.Close;
     finally
-      LZipFile.Free;
-      LManifest.Free;
+      LTarget.Free;
+      LSource.Free;
     end;
+    TFile.Delete(AZipName);
+    TFile.Move(LTemp, AZipName);
   except
+    // Se o original ja saiu, o temporario e a unica copia: preserva
+    if FileExists(AZipName) and FileExists(LTemp) then
+      TFile.Delete(LTemp);
+    raise;
+  end;
+end;
+
+procedure Run;
+var
+  LZipName, LOutput, LApp, LVersion, LKeyFile, LSignature, LArg: string;
+  LZip: TZipFile;
+  LManifest: TBytes;
+  I: Integer;
+
+  function NextValue: string;
+  begin
+    Inc(I);
+    Result := ParamStr(I);
+    if (Result = '') or Result.StartsWith('--') then
+      raise EUsage.Create('Falta o valor de ' + LArg);
+  end;
+
+begin
+  I := 1;
+  while I <= ParamCount do
+  begin
+    LArg := ParamStr(I);
+    if SameText(LArg, '--new-key') then
+    begin
+      if ParamCount <> 2 then
+        raise EUsage.Create('--new-key deve ser usado sozinho');
+      NewKey(NextValue);
+      Exit;
+    end
+    else if SameText(LArg, '--app') then LApp := NextValue
+    else if SameText(LArg, '--version') then LVersion := NextValue
+    else if SameText(LArg, '--sign') then LKeyFile := NextValue
+    else if LArg.StartsWith('--') then raise EUsage.Create('Opcao desconhecida: ' + LArg)
+    else if LZipName = '' then LZipName := LArg
+    else if LOutput = '' then LOutput := LArg
+    else raise EUsage.Create('Parametro a mais: ' + LArg);
+    Inc(I);
+  end;
+
+  if LZipName = '' then
+    raise EUsage.Create('Informe o arquivo zip');
+  if (LApp + LVersion + LKeyFile) <> '' then
+  begin
+    if (LApp = '') or (LVersion = '') or (LKeyFile = '') then
+      raise EUsage.Create('Para assinar informe --app, --version e --sign');
+    if LOutput <> '' then
+      raise EUsage.Create('O manifest assinado so pode ser injetado no zip');
+    if TFileVersion.Create(LVersion) = TFileVersion.Create('') then
+      raise EUsage.Create('Versao invalida: ' + LVersion);
+  end;
+
+  WriteLn('Gerando manifest para: ' + LZipName);
+  LZip := TZipFile.Create;
+  try
+    LZip.Open(LZipName, zmRead);
+    LManifest := BuildManifest(LZip, LApp, LVersion);
+  finally
+    LZip.Free;
+  end;
+
+  if LOutput <> '' then
+  begin
+    TFile.WriteAllBytes(LOutput, LManifest);
+    WriteLn('Manifest salvo em: ' + LOutput);
+    Exit;
+  end;
+
+  if LKeyFile <> '' then
+    LSignature := THDSignature.Sign(LManifest, TFile.ReadAllText(LKeyFile));
+  Inject(LZipName, LManifest, LSignature);
+  if LSignature <> '' then
+    WriteLn(Format('Manifest assinado (%s %s) injetado em: %s', [LApp, LVersion, LZipName]))
+  else
+    WriteLn('manifest.json injetado em: ' + LZipName);
+end;
+
+begin
+  try
+    Run;
+  except
+    on E: EUsage do
+    begin
+      WriteLn('ERRO: ' + E.Message);
+      WriteLn('');
+      ShowUsage;
+      ExitCode := 1;
+    end;
     on E: Exception do
     begin
       WriteLn('ERRO: ' + E.Message);

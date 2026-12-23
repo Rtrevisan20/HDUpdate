@@ -107,6 +107,8 @@ type
     function ReleaseAssetName     (aName          : string)           : IModelCheck;
     function VerifyExtractedFiles (aValue         : Boolean = False)  : IModelCheck;
     function AssetType            (aValue         : TAssetType = TAssetType.atAuto): IModelCheck;
+    function AppId                (aAppId         : string)           : IModelCheck;
+    function PublicKeys           (aPublicKeys    : TStringArray)     : IModelCheck;
 
   end;
 

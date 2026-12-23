@@ -146,6 +146,7 @@
         <DCCReference Include="..\core\src\core\HDUpdate.Core.Types.pas"/>
         <DCCReference Include="..\core\src\core\HDUpdate.Core.Update.Thread.pas"/>
         <DCCReference Include="..\core\src\core\HDUpdate.Core.Updater.pas"/>
+        <DCCReference Include="..\core\src\core\HDUpdate.Core.Signature.pas"/>
         <DCCReference Include="..\core\src\core\HDUpdate.Core.Utils.pas"/>
         <DCCReference Include="..\core\src\internet\HDUpdate.Internet.Factory.pas"/>
         <DCCReference Include="..\core\src\internet\HDUpdate.Internet.HttpClientHook.pas"/>

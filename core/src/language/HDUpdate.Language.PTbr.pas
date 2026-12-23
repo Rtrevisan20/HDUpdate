@@ -69,6 +69,8 @@ type
     function LaunchError          : string;
     function HashUnavailable      : string;
     function InstallerReady       : string;
+    function SignatureInvalid     : string;
+    function PackageMismatch      : string;
   end;
 
 implementation
@@ -195,6 +197,16 @@ end;
 function TMessageConstsPTbr.InstallerReady: string;
 begin
   Result := 'Download concluído! Ao clicar em OK, o aplicativo será fechado e o instalador será aberto.';
+end;
+
+function TMessageConstsPTbr.SignatureInvalid: string;
+begin
+  Result := 'Atualização recusada: assinatura ausente ou inválida. Arquivo: ';
+end;
+
+function TMessageConstsPTbr.PackageMismatch: string;
+begin
+  Result := 'Atualização recusada: o pacote assinado é de outro aplicativo ou versão. Pacote: ';
 end;
 
 function TMessageConstsPTbr.LaunchError: string;

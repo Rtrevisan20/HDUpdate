@@ -62,6 +62,9 @@ type
     function HashUnavailable      : string;
     // Instalador baixado: o app fecha e o instalador abre
     function InstallerReady       : string;
+    // Manifest assinado
+    function SignatureInvalid     : string;
+    function PackageMismatch      : string;
   end;
 
   IFactoryConsts = interface

@@ -62,6 +62,10 @@ type
     function Language             (const ALanguage: string)           : IHDUpdate;
     function VerifyExtractedFiles (aValue         : Boolean = False)  : IHDUpdate;
     function AssetType            (aValue : TAssetType = TAssetType.atAuto): IHDUpdate;
+    /// Nome do app gravado no manifest assinado (GenerateManifest --app)
+    function AppId                (const aAppId   : string)           : IHDUpdate;
+    /// Exige manifest assinado por uma destas chaves. [] = desligado
+    function PublicKeys           (aPublicKeys    : TStringArray)     : IHDUpdate;
 
     (*================================================================================*)
     function GetVersionUpdate                                 : string;
@@ -122,6 +126,10 @@ type
     function Language             (const ALanguage: string)           : IHDUpdate;
     function VerifyExtractedFiles (aValue         : Boolean = False)  : IHDUpdate;
     function AssetType            (aValue : TAssetType = TAssetType.atAuto): IHDUpdate;
+    /// Nome do app gravado no manifest assinado (GenerateManifest --app)
+    function AppId                (const aAppId   : string)           : IHDUpdate;
+    /// Exige manifest assinado por uma destas chaves. [] = desligado
+    function PublicKeys           (aPublicKeys    : TStringArray)     : IHDUpdate;
 
 
     function GetVersionUpdate                                         : string;
@@ -396,6 +404,18 @@ begin
   Result := Self;
   FVerifyExtractedFiles := aValue;
   FModelCheck.VerifyExtractedFiles(aValue);
+end;
+
+function THDUpdate.AppId(const aAppId: string): IHDUpdate;
+begin
+  Result := Self;
+  FModelCheck.AppId(aAppId);
+end;
+
+function THDUpdate.PublicKeys(aPublicKeys: TStringArray): IHDUpdate;
+begin
+  Result := Self;
+  FModelCheck.PublicKeys(aPublicKeys);
 end;
 
 initialization

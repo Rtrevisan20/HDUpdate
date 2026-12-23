@@ -94,6 +94,8 @@ type
     function ReleaseAssetName     (aName          : string)           : IModelCheck;
     function VerifyExtractedFiles (aValue         : Boolean = False)  : IModelCheck;
     function AssetType            (aValue         : TAssetType = TAssetType.atAuto): IModelCheck;
+    function AppId                (aAppId         : string)           : IModelCheck;
+    function PublicKeys           (aPublicKeys    : TStringArray)     : IModelCheck;
 
     function UpdateInfo : TUpdateInfo;
   end;
@@ -315,6 +317,18 @@ begin
         end);
       LKeep := nil;
     end).Start;
+end;
+
+function TModelCheck.AppId(aAppId: string): IModelCheck;
+begin
+  Result := Self;
+  FUpdateInfo.AppId := aAppId;
+end;
+
+function TModelCheck.PublicKeys(aPublicKeys: TStringArray): IModelCheck;
+begin
+  Result := Self;
+  FUpdateInfo.PublicKeys := aPublicKeys;
 end;
 
 function TModelCheck.UpdateInfo: TUpdateInfo;

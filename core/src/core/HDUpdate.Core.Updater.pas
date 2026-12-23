@@ -69,7 +69,10 @@ type
     FIsExe            : Boolean; // True se for um .exe False se for .zip
     FRequireAssetHash : Boolean;
     FExpectedAssetSHA256 : string;
+    FAppId            : string;
+    FPublicKeys       : TStringArray; // preenchido = exige manifest assinado
   protected
+    FExpectedVersion : TFileVersion; // versao anunciada pela release/ini
     FView   : IUpdateView;
     FConsts : IFactoryConsts;
     // Internal routlines
@@ -87,8 +90,10 @@ type
     function  Unpacking       : Boolean; virtual;        // perfect
     function  ExtractPackage(const AFileName: string): Boolean;
     function  IsRequestedFile(const AName: string): Boolean;
-    function  ReadManifest(AZip: TZipFile): string;
-    function  VerifyExtracted(AExtracted: TStrings; const AManifest: string; AAll: Boolean): Boolean;
+    function  ReadEntry(AZip: TZipFile; const AName: string): TBytes;
+    function  CheckSignature(const AManifest: TBytes; const ASignature, AText: string): Boolean;
+    function  VerifyFiles(ANames: TStrings; const AManifest: string; AAll: Boolean;
+                          const AHashOf: TFunc<Integer, string>): Boolean;
     procedure RollbackFiles;
     procedure DeleteFiles;                               // perfect
     procedure Done; virtual;                             // perfect
@@ -111,6 +116,7 @@ implementation
 uses
   HDUpdate.Internet.Factory,
   HDUpdate.Language.Consts.Factory,
+  HDUpdate.Core.Signature,
   HDUpdate.Core.Utils,
   System.Hash,
   System.JSON,
@@ -118,7 +124,8 @@ uses
   WinApi.ShellAPI;
 
 const
-  cMANIFEST = 'manifest.json';
+  cMANIFEST  = 'manifest.json';
+  cSIGNATURE = 'manifest.sig';
 
 // 'sha256:ABC...' -> 'abc...'
 function NormalizeSHA256(const AHash: string): string;
@@ -177,7 +184,10 @@ begin
   FExtractNames         := UpdateInfo.ExtractNames + [ExtractFileName(ParamStr(0))];
   FConsts               := TFactoryConsts.Global;
   FRolledBackFiles      := TStringList.Create;
-  FVerifyExtracted      := UpdateInfo.VerifyExtractedFiles;
+  FAppId                := UpdateInfo.AppId;
+  FPublicKeys           := UpdateInfo.PublicKeys;
+  // Assinatura sem conferir os hashes nao protegeria os arquivos
+  FVerifyExtracted      := UpdateInfo.VerifyExtractedFiles or (Length(FPublicKeys) > 0);
   FRequireAssetHash     := UpdateInfo.RequireAssetHash;
   FAssetType            := UpdateInfo.AssetType;
   FReleaseAssetName     := UpdateInfo.ReleaseAssetName;
@@ -265,7 +275,8 @@ begin
     begin
       FView.State := TUpdateState.Done;
       FView.Status := FConsts.Consts.DoneStatus;
-      if FIsExe then
+      // Instalador: .exe solto, ou zip cujo ExeUpdateApp nao e este proprio app
+      if FIsExe or not SameText(ExtractFileName(FLaunchUpdateApp), ExtractFileName(ParamStr(0))) then
         FView.ShowMessage(FConsts.Consts.InstallerReady)
       else
         FView.ShowMessage(FConsts.Consts.DoneMessageRestart);
@@ -415,6 +426,7 @@ begin
     if FInternet.GetLatestRelease(LRelease) then
     begin
       FileVersion := LRelease.GetVersion;
+      FExpectedVersion := FileVersion;
       SyncView(
         procedure
         begin
@@ -446,6 +458,8 @@ begin
         begin
           FView.Version := Format(FConsts.Consts.Version, [FileVersion.ToString]);
         end);
+
+    FExpectedVersion := FileVersion;
 
     FUpdateURL := FInternet.GetURLUpdateINI;
     Result     := FUpdateURL <> '';
@@ -561,28 +575,23 @@ begin
   FRolledBackFiles.Clear;
 end;
 
-// Le o manifest.json da raiz do zip direto em memoria ('' = zip sem manifest)
-function TUpdater.ReadManifest(AZip: TZipFile): string;
+// Le uma entrada da raiz do zip direto em memoria (vazio = nao existe)
+function TUpdater.ReadEntry(AZip: TZipFile; const AName: string): TBytes;
 var
   I: Integer;
   LStream: TStream;
   LHeader: TZipHeader;
-  LBytes: TBytes;
 begin
-  Result := '';
+  Result := nil;
   for I := 0 to AZip.FileCount - 1 do
-    if SameText(AZip.FileName[I], cMANIFEST) then
+    if SameText(AZip.FileName[I], AName) then
     begin
       AZip.Read(I, LStream, LHeader);
       try
         LStream.Position := 0;
-        SetLength(LBytes, LStream.Size);
+        SetLength(Result, LStream.Size);
         if LStream.Size > 0 then
-          LStream.ReadBuffer(LBytes, Length(LBytes));
-        Result := TEncoding.UTF8.GetString(LBytes);
-        // Remove BOM, se houver (JSON gravado por WriteAllText(UTF8) traz BOM)
-        if Result.StartsWith(Chr($FEFF)) then
-          Result := Result.Substring(1);
+          LStream.ReadBuffer(Result, Length(Result));
       finally
         LStream.Free;
       end;
@@ -590,15 +599,62 @@ begin
     end;
 end;
 
-// Confere os arquivos extraidos com o manifest. Arquivo extraido que nao esta no
-// manifest reprova; com AAll, arquivo listado que nao veio no zip tambem reprova.
-function TUpdater.VerifyExtracted(AExtracted: TStrings; const AManifest: string; AAll: Boolean): Boolean;
+// O manifest foi assinado por uma das chaves e e deste app e desta versao?
+// A versao impede republicar um pacote antigo, com assinatura valida, como se fosse novo.
+function TUpdater.CheckSignature(const AManifest: TBytes; const ASignature, AText: string): Boolean;
+var
+  LKey, LApp, LVersionText: string;
+  LJson: TJSONValue;
+  LVersion: TFileVersion;
+begin
+  Result := False;
+  for LKey in FPublicKeys do
+    if THDSignature.Verify(AManifest, ASignature, LKey) then
+    begin
+      Result := True;
+      Break;
+    end;
+  if not Result then
+  begin
+    SyncMessageError(FConsts.Consts.SignatureInvalid + cSIGNATURE);
+    Exit;
+  end;
+
+  LApp := '';
+  LVersionText := '';
+  LJson := TJSONObject.ParseJSONValue(AText);
+  try
+    if LJson is TJSONObject then
+    begin
+      LApp         := LJson.GetValue<string>('app', '');
+      LVersionText := LJson.GetValue<string>('appVersion', '');
+    end;
+  finally
+    LJson.Free;
+  end;
+
+  LVersion := TFileVersion.Create(LVersionText);
+  Result := (LVersionText <> '') and (LVersion >= FVersionAtual) and
+            ((FAppId = '') or SameText(LApp, FAppId));
+  // UpdateFromFile nao passa pela consulta, entao nao ha versao anunciada
+  if Result and (FUpdateFile = '') then
+    Result := LVersion = FExpectedVersion;
+  if not Result then
+    SyncMessageError(FConsts.Consts.PackageMismatch + LApp + ' ' + LVersionText);
+end;
+
+// Confere os arquivos com o manifest. Arquivo que nao esta no manifest reprova;
+// com AAll, arquivo listado que nao veio no zip tambem reprova.
+// AHashOf recebe o indice em ANames e devolve o SHA-256 do conteudo.
+function TUpdater.VerifyFiles(ANames: TStrings; const AManifest: string; AAll: Boolean;
+  const AHashOf: TFunc<Integer, string>): Boolean;
 var
   LJson: TJSONValue;
   LFiles: TJSONObject;
   LPair: TJSONPair;
   LHashes: TDictionary<string, string>;
   LName, LExpected, LActual: string;
+  I: Integer;
 begin
   Result := False;
   LJson := TJSONObject.ParseJSONValue(AManifest);
@@ -614,14 +670,14 @@ begin
       LHashes.AddOrSetValue(NormalizeFileName(LPair.JsonString.Value).ToLower,
                             NormalizeSHA256(LPair.JsonValue.Value));
 
-    for LName in AExtracted do
+    for I := 0 to ANames.Count - 1 do
     begin
-      if not LHashes.TryGetValue(LName.ToLower, LExpected) then
+      if not LHashes.TryGetValue(ANames[I].ToLower, LExpected) then
       begin
-        SyncMessageError(FConsts.Consts.HashUnavailable + LName);
+        SyncMessageError(FConsts.Consts.HashUnavailable + ANames[I]);
         Exit;
       end;
-      LActual := THashSHA2.GetHashStringFromFile(FRootPath + LName);
+      LActual := AHashOf(I);
       if not SameText(LActual, LExpected) then
       begin
         SyncMessageError(FConsts.Consts.HashInvalid + LActual);
@@ -631,7 +687,7 @@ begin
 
     if AAll then
       for LName in LHashes.Keys do
-        if AExtracted.IndexOf(LName) < 0 then
+        if ANames.IndexOf(LName) < 0 then
         begin
           SyncMessageError(FConsts.Consts.HashUnavailable + LName);
           Exit;
@@ -643,30 +699,69 @@ begin
   end;
 end;
 
-// Extrai o zip. Em False ou excecao, quem chama (Unpacking) desfaz a extracao.
+// Valida e extrai o zip. Toda validacao possivel acontece antes de tocar no disco.
+// Em False ou excecao, quem chama (Unpacking) desfaz a extracao.
 function TUpdater.ExtractPackage(const AFileName: string): Boolean;
 var
   LZipFile: TZipFile;
-  LExtracted: TStringList;
+  LNames: TStringList; // arquivos a validar; Objects = indice no zip
+  LBytes: TBytes;
   LIndex: Integer;
-  LName, LFullName, LManifest: string;
+  LName, LFullName, LManifest, LRoot: string;
   LAll: Boolean;
 begin
-  LAll := ExtractAll(FExtractNames);
-  LExtracted := TStringList.Create;
+  LAll  := ExtractAll(FExtractNames);
+  LRoot := TPath.GetFullPath(FRootPath);
+  LNames := TStringList.Create;
   LZipFile := TZipFile.Create;
   try
     LZipFile.Open(AFileName, TZipMode.zmRead);
 
-    // Sem manifest a validacao pedida e impossivel: recusa antes de tocar nos arquivos
+    for LIndex := 0 to LZipFile.FileCount - 1 do
+    begin
+      LName := NormalizeFileName(LZipFile.FileName[LIndex]);
+      if not (LAll or IsRequestedFile(LName)) then
+        Continue;
+      // Entrada com '..' gravaria fora da pasta do app
+      if not TPath.GetFullPath(FRootPath + LName).StartsWith(LRoot, True) then
+        raise EZipException.Create(LName);
+      if not (LName.EndsWith(PathDelim) or SameText(LName, cMANIFEST) or SameText(LName, cSIGNATURE)) then
+        LNames.AddObject(LName, TObject(NativeInt(LIndex)));
+    end;
+
     if FVerifyExtracted then
     begin
-      LManifest := ReadManifest(LZipFile);
-      if LManifest = '' then
+      LBytes := ReadEntry(LZipFile, cMANIFEST);
+      if Length(LBytes) = 0 then
       begin
         SyncMessageError(FConsts.Consts.HashUnavailable + cMANIFEST);
         Exit(False);
       end;
+      LManifest := TEncoding.UTF8.GetString(LBytes);
+      // Remove BOM, se houver (JSON gravado por WriteAllText(UTF8) traz BOM)
+      if LManifest.StartsWith(Chr($FEFF)) then
+        LManifest := LManifest.Substring(1);
+
+      if (Length(FPublicKeys) > 0) and
+         not CheckSignature(LBytes, TEncoding.ANSI.GetString(ReadEntry(LZipFile, cSIGNATURE)), LManifest) then
+        Exit(False);
+
+      // Hash do conteudo ainda dentro do zip
+      if not VerifyFiles(LNames, LManifest, LAll,
+        function(AItem: Integer): string
+        var
+          LStream: TStream;
+          LHeader: TZipHeader;
+        begin
+          LZipFile.Read(Integer(NativeInt(LNames.Objects[AItem])), LStream, LHeader);
+          try
+            LStream.Position := 0;
+            Result := THashSHA2.GetHashString(LStream);
+          finally
+            LStream.Free;
+          end;
+        end) then
+        Exit(False);
     end;
 
     for LIndex := 0 to LZipFile.FileCount - 1 do
@@ -683,8 +778,6 @@ begin
           FRolledBackFiles.Add(LFullName);
         end;
         LZipFile.Extract(LIndex, FRootPath);
-        if not (LName.EndsWith(PathDelim) or SameText(LName, cMANIFEST)) then
-          LExtracted.Add(LName);
       end;
       // View
       SyncView(
@@ -694,10 +787,16 @@ begin
         end);
     end;
 
-    Result := (not FVerifyExtracted) or VerifyExtracted(LExtracted, LManifest, LAll);
+    // Confere de novo o que foi de fato gravado em disco
+    Result := (not FVerifyExtracted) or
+      VerifyFiles(LNames, LManifest, LAll,
+        function(AItem: Integer): string
+        begin
+          Result := THashSHA2.GetHashStringFromFile(FRootPath + LNames[AItem]);
+        end);
   finally
     LZipFile.Free;
-    LExtracted.Free;
+    LNames.Free;
   end;
 end;
 
@@ -726,6 +825,15 @@ begin
 
   LFileName := GetUpdateFileName;
   FIsExe := IsExecutableFile(LFileName);
+
+  // Um .exe solto nao tem manifest, entao nao ha assinatura para conferir
+  if FIsExe and (Length(FPublicKeys) > 0) then
+  begin
+    SyncMessageError(FConsts.Consts.SignatureInvalid + ExtractFileName(LFileName));
+    if FUpdateFile = '' then
+      DeleteFiles;
+    Exit(False);
+  end;
 
   if FIsExe then
   begin

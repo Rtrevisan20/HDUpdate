@@ -69,6 +69,8 @@ type
     function LaunchError          : string;
     function HashUnavailable      : string;
     function InstallerReady       : string;
+    function SignatureInvalid     : string;
+    function PackageMismatch      : string;
   end;
 
 implementation
@@ -195,6 +197,16 @@ end;
 function TMessageConstsUS.InstallerReady: string;
 begin
   Result := 'Download complete! After you click OK, the app will close and the installer will open.';
+end;
+
+function TMessageConstsUS.SignatureInvalid: string;
+begin
+  Result := 'Update refused: missing or invalid signature. File: ';
+end;
+
+function TMessageConstsUS.PackageMismatch: string;
+begin
+  Result := 'Update refused: the signed package is for another app or version. Package: ';
 end;
 
 function TMessageConstsUS.LaunchError: string;
