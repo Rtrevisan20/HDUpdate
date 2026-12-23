@@ -13,6 +13,7 @@ uses
   HDUpdate.Core.Types in '..\core\src\core\HDUpdate.Core.Types.pas',
   HDUpdate.Core.Update.Thread in '..\core\src\core\HDUpdate.Core.Update.Thread.pas',
   HDUpdate.Core.Updater in '..\core\src\core\HDUpdate.Core.Updater.pas',
+  HDUpdate.Core.History in '..\core\src\core\HDUpdate.Core.History.pas',
   HDUpdate.Core.Signature in '..\core\src\core\HDUpdate.Core.Signature.pas',
   HDUpdate.Core.Utils in '..\core\src\core\HDUpdate.Core.Utils.pas',
   HDUpdate.Internet.Factory in '..\core\src\internet\HDUpdate.Internet.Factory.pas',

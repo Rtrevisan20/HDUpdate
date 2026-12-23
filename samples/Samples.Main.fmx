@@ -3,12 +3,13 @@ object Form1: TForm1
   Top = 0
   BorderIcons = [biSystemMenu, biMinimize]
   Caption = 'HDUpdate - Exemplo de Atualizacao'
-  ClientHeight = 300
+  ClientHeight = 376
   ClientWidth = 428
   Position = MainFormCenter
   FormFactor.Width = 320
   FormFactor.Height = 480
   FormFactor.Devices = [Desktop]
+  OnCreate = FormCreate
   DesignerMasterStyle = 0
   object lblVersion: TLabel
     Align = Top
@@ -127,7 +128,7 @@ object Form1: TForm1
     Align = Bottom
     Margins.Left = 8.000000000000000000
     Position.X = 8.000000000000000000
-    Position.Y = 270.000000000000000000
+    Position.Y = 346.000000000000000000
     Size.Width = 420.000000000000000000
     Size.Height = 30.000000000000000000
     Size.PlatformDefault = False
@@ -168,5 +169,35 @@ object Form1: TForm1
     Text = 'Get Ver. Release'
     TextSettings.Trimming = None
     OnClick = btnGetVersionClick
+  end
+  object cbReleases: TComboBox
+    Position.X = 8.000000000000000000
+    Position.Y = 236.000000000000000000
+    Size.Width = 200.000000000000000000
+    Size.Height = 30.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 14
+  end
+  object btnLoadReleases: TButton
+    Position.X = 216.000000000000000000
+    Position.Y = 236.000000000000000000
+    Size.Width = 200.000000000000000000
+    Size.Height = 30.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 15
+    Text = 'Carregar versoes'
+    TextSettings.Trimming = None
+    OnClick = btnLoadReleasesClick
+  end
+  object btnRevert: TButton
+    Position.X = 8.000000000000000000
+    Position.Y = 274.000000000000000000
+    Size.Width = 408.000000000000000000
+    Size.Height = 30.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 16
+    Text = 'Voltar para a versao escolhida'
+    TextSettings.Trimming = None
+    OnClick = btnRevertClick
   end
 end

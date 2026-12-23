@@ -13,10 +13,10 @@ O componente entrega os dados em JSON. As telas são do app.
 | Método | Retorno |
 | ------ | ------- |
 | `GetReleasesJSON(ACount = 10)` | Array JSON, da versão maior para a menor. `[]` se vazio; `CheckFailed` indica falha de consulta. |
-| `InstallRelease(AVersion)` | Baixa e instala a versão escolhida, maior ou menor que a atual. |
+| `RevertRelease(AVersion)` | Volta para a versão escolhida, que precisa ser menor que a atual. |
 | `GetWhatsNewJSON` | Objeto JSON com as novidades da versão aberta, ou `''` se não há o que mostrar. |
 
-Campos da lista: `version`, `tag`, `name`, `date` (AAAA-MM-DD), `notes`, `installed`.
+Campos da lista: `version`, `tag`, `name`, `date` (AAAA-MM-DD), `notes`, `installed`, `canRevert`.
 Campos das novidades: `version`, `name`, `date`, `notes`. No modo clássico, `name` e `date` ficam
 vazios e `notes` é o `Log` do ini.
 
@@ -27,7 +27,10 @@ vazios e `notes` é o `Log` do ini.
 - Ficam de fora rascunhos, pré-releases e releases sem o asset configurado para o app.
 - Consulta 30 releases e devolve até `ACount` depois dos filtros.
 
-**Instalação da versão escolhida**
+**Volta de versão**
+- A atualização normal continua com `GetUpdate` e `UpdateNow`, sem mudança para quem já usa.
+- Versão vazia, inválida, igual ou maior que a instalada mostra erro e não altera nada.
+- `canRevert` é verdadeiro só nas versões menores que a instalada.
 - Usa o mesmo caminho da atualização normal: download, assinatura, app, versão, hashes e rollback.
 - A versão assinada precisa ser igual à escolhida. Com `PublicKeys`, versões sem assinatura são recusadas.
 - Versão inexistente mostra erro e não altera nada.
@@ -37,7 +40,7 @@ vazios e `notes` é o `Log` do ini.
 - Gravado só ao voltar de versão, depois da extração e antes de abrir o novo executável.
 - Vale até a maior versão publicada naquele momento. Uma versão maior reativa o aviso.
 - `GetUpdate` e `UpdateNow` respeitam o aviso ignorado. `GetVersionUpdate` continua informando a
-  última versão publicada. Para reinstalar a versão ignorada, usa-se `InstallRelease`.
+  última versão publicada. A versão ignorada não é oferecida de novo.
 
 **Novidades**
 - Guardadas na instalação, nos modos Releases e clássico, quando a versão é maior que a atual.
@@ -67,6 +70,7 @@ padrão do `ProgramData` não deixa. Falha ao gravar não interrompe a atualiza�
 - Se a versão ruim não abrir, o usuário não chega à lista.
 - As novidades aparecem a partir da atualização seguinte à que trouxer este recurso.
 - O banco de dados não volta junto.
+- Quem voltar por engano espera a próxima versão ou reinstala manualmente.
 
 ## Fora do escopo
 

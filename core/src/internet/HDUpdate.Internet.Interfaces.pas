@@ -66,6 +66,8 @@ type
 
     // GitHub Releases (Item 8)
     function GetLatestRelease(out ARelease: TGitHubRelease): Boolean;
+    // Ultimas 30 releases, na ordem da API
+    function GetReleases(out AReleases: TGitHubReleases): Boolean;
     function GetReleaseAssetUrl(const ARelease: TGitHubRelease; const AAssetName: string;
                                 out AUrl: string; out ADigest: string;
                                 const AType: TAssetType = TAssetType.atAuto): Boolean;

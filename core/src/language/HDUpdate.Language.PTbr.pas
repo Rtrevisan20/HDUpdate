@@ -71,6 +71,7 @@ type
     function InstallerReady       : string;
     function SignatureInvalid     : string;
     function PackageMismatch      : string;
+    function RevertInvalid        : string;
   end;
 
 implementation
@@ -202,6 +203,11 @@ end;
 function TMessageConstsPTbr.SignatureInvalid: string;
 begin
   Result := 'Atualização recusada: assinatura ausente ou inválida. Arquivo: ';
+end;
+
+function TMessageConstsPTbr.RevertInvalid: string;
+begin
+  Result := 'Não é possível voltar para esta versão. Escolha uma versão publicada e menor que a instalada: ';
 end;
 
 function TMessageConstsPTbr.PackageMismatch: string;

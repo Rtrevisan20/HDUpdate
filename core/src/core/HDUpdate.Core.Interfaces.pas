@@ -86,6 +86,10 @@ type
     function  CheckUpdate          : boolean;
     // True = a ultima checagem nao conseguiu consultar o servidor
     function  CheckFailed          : boolean;
+    // Ultimas versoes em JSON; [] no modo classico. Consulta o servidor: use em thread
+    function  GetReleasesJSON(ACount: Integer) : string;
+    // Novidades da versao aberta em JSON, ou '' se nao ha o que mostrar
+    function  GetWhatsNewJSON      : string;
     function UpdateInfo : TUpdateInfo;
     (*=================================================================*)
 

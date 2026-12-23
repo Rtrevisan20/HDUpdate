@@ -184,6 +184,46 @@ Observações:
 - Para trocar de chave, publique antes uma versão com as duas chaves públicas na lista.
 - A proteção vale a partir da versão instalada que já contém a chave pública.
 
+## Voltar para uma versão anterior
+
+Só no modo Releases. O componente entrega a lista em JSON e a tela é do seu app:
+
+```delphi
+LJson := GlobalUpdate.GetReleasesJSON;     // últimas 10; use em thread, consulta o servidor
+if GlobalUpdate.CheckFailed then ...       // [] por falha de conexão, e não por falta de versões
+
+GlobalUpdate.RevertRelease('1.1.19');      // versão escolhida pelo usuário
+```
+
+```json
+[{ "version": "1.1.19", "tag": "v1.1.19", "name": "Versão 1.1.19", "date": "2026-12-10",
+   "notes": "texto da release", "installed": false, "canRevert": true }]
+```
+
+- Rascunhos, pré-releases e releases sem o asset do app ficam de fora. A busca olha as 30 mais recentes.
+- `RevertRelease` só aceita versão publicada e **menor** que a instalada.
+- O download passa pelas mesmas validações da atualização. Com `PublicKeys`, só dá para voltar para
+  versões assinadas.
+- O aviso de atualização fica desligado no computador até sair uma versão maior que as publicadas
+  naquele momento. Por isso, publique a correção com um **número novo**.
+- O banco de dados não volta junto: avise o usuário antes de confirmar.
+
+## Novidades da versão
+
+Ao atualizar, o texto da release (ou o `Log` do `updates.ini`) fica guardado no computador. Na
+abertura do app:
+
+```delphi
+LJson := GlobalUpdate.AppId('MeuApp').ActualVersion('1.2.0').GetWhatsNewJSON;
+if LJson <> '' then ...                    // { "version", "name", "date", "notes" }
+```
+
+- Não usa internet e devolve o texto **uma vez por usuário do Windows**: chame só quando for mostrar.
+- `ActualVersion` e `AppId` precisam ser os mesmos usados na atualização. Sem `AppId`, informe
+  `GitUserName` e `GitRepo`.
+- Não aparece na primeira instalação nem depois de voltar de versão.
+- O texto vem como está na release, inclusive Markdown.
+
 ## Testes
 
 `tests\HDUpdateTests.dproj` é um app console sem dependências externas e sem uso de rede.

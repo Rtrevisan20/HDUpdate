@@ -71,6 +71,7 @@ type
     function InstallerReady       : string;
     function SignatureInvalid     : string;
     function PackageMismatch      : string;
+    function RevertInvalid        : string;
   end;
 
 implementation
@@ -202,6 +203,11 @@ end;
 function TMessageConstsUS.SignatureInvalid: string;
 begin
   Result := 'Update refused: missing or invalid signature. File: ';
+end;
+
+function TMessageConstsUS.RevertInvalid: string;
+begin
+  Result := 'Cannot revert to this version. Choose a published version lower than the installed one: ';
 end;
 
 function TMessageConstsUS.PackageMismatch: string;

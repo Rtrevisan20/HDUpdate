@@ -10,6 +10,7 @@ uses
   FMX.Dialogs,
   FMX.Forms,
   FMX.Graphics,
+  FMX.ListBox,
   FMX.StdCtrls,
   FMX.Types,
   System.Classes,
@@ -35,6 +36,10 @@ type
     btnUpdateHashConsole: TButton;
     btnUpdateHashSamples: TButton;
     btnGetVersion: TButton;
+    cbReleases: TComboBox;
+    btnLoadReleases: TButton;
+    btnRevert: TButton;
+    procedure FormCreate(Sender: TObject);
     procedure btnCheckVersionClick(Sender: TObject);
     procedure btnUpdateNowClick(Sender: TObject);
     procedure btnUpdateStandaloneClick(Sender: TObject);
@@ -47,7 +52,12 @@ type
     procedure btnUpdateHashConsoleClick(Sender: TObject);
     procedure btnUpdateHashSamplesClick(Sender: TObject);
     procedure btnGetVersionClick(Sender: TObject);
+    procedure btnLoadReleasesClick(Sender: TObject);
+    procedure btnRevertClick(Sender: TObject);
   private
+    FVersions: TArray<string>; // mesma ordem do cbReleases
+    procedure FillReleases(const AJson: string);
+    procedure ShowWhatsNew;
     procedure ConfigureCommon;
     procedure ConfigureClassic(const AIniKey, AExeName: string);
     procedure ConfigureReleases(const AAssetName: string);
@@ -63,10 +73,12 @@ implementation
 
 uses
   EnvConfig,
+  System.JSON,
   HDUpdate.Internet; // HttpConnectionTimeout / HttpResponseTimeout
 
 const
   cVERSAO_ATUAL = '1.0.0';
+  cAPP_ID       = 'Samples';
 
 {$R *.fmx}
 
@@ -89,6 +101,7 @@ begin
     .ExeUpdateApp('Samples.exe')
     .KillTaskApp(ExtractFileName(ParamStr(0)))
     .Titulo('')
+    .AppId(cAPP_ID)
     .UseReleases(False)
     .ReleaseAssetName('')
     .AssetType(TAssetType.atAuto)
@@ -227,6 +240,101 @@ begin
     .AssetType(TAssetType.atZip)
     .VerifyExtractedFiles(True)
     .UpdateNow;
+end;
+
+{ Voltar para uma versão anterior }
+
+// GetReleasesJSON consulta o servidor: em thread, a janela não congela
+procedure TForm1.btnLoadReleasesClick(Sender: TObject);
+begin
+  ConfigureReleases('Samples.zip');
+  btnLoadReleases.Enabled := False;
+  TThread.CreateAnonymousThread(
+    procedure
+    var
+      LJson: string;
+      LFailed: Boolean;
+    begin
+      LJson   := GlobalUpdate.GetReleasesJSON;
+      LFailed := GlobalUpdate.CheckFailed;
+      TThread.Queue(nil,
+        procedure
+        begin
+          btnLoadReleases.Enabled := True;
+          FillReleases(LJson);
+          if LFailed then
+            ShowResult('Falha na consulta', 'Nao foi possivel obter as versoes. Verifique a conexao, o token e o repositorio.')
+          else if FVersions = nil then
+            ShowResult('Voltar versao', 'Nenhuma versao anterior disponivel.');
+        end);
+    end).Start;
+end;
+
+procedure TForm1.FillReleases(const AJson: string);
+var
+  LJson, LItem: TJSONValue;
+begin
+  FVersions := nil;
+  cbReleases.Items.Clear;
+  LJson := TJSONObject.ParseJSONValue(AJson);
+  try
+    if not (LJson is TJSONArray) then Exit;
+    for LItem in TJSONArray(LJson) do
+      if LItem.GetValue<Boolean>('canRevert', False) then
+      begin
+        FVersions := FVersions + [LItem.GetValue<string>('version', '')];
+        cbReleases.Items.Add(LItem.GetValue<string>('version', '') + '  (' + LItem.GetValue<string>('date', '') + ')');
+      end;
+  finally
+    LJson.Free;
+  end;
+end;
+
+procedure TForm1.btnRevertClick(Sender: TObject);
+begin
+  if cbReleases.ItemIndex < 0 then
+  begin
+    ShowResult('Voltar versao', 'Carregue as versoes e escolha uma na lista.');
+    Exit;
+  end;
+
+  // A confirmação é do app: só ele sabe o que não volta junto (ex.: banco de dados)
+  if THDMessageDlg.New
+    .MsgTitle('Voltar versao')
+    .MsgQuestion('Voltar para a versao ' + FVersions[cbReleases.ItemIndex] + '?')
+    .MsgBody('O banco de dados nao volta junto. O aviso de atualizacao so reaparece em uma versao mais nova.')
+    .MsgIcon(TiQuestion)
+    .MsgType(TyQuestion)
+    .DisplayQuestion then
+  begin
+    ConfigureReleases('Samples.zip');
+    GlobalUpdate.RevertRelease(FVersions[cbReleases.ItemIndex]);
+  end;
+end;
+
+{ Novidades }
+
+procedure TForm1.FormCreate(Sender: TObject);
+begin
+  // Na fila: mostra depois que a janela principal já apareceu
+  TThread.ForceQueue(nil, procedure begin ShowWhatsNew; end);
+end;
+
+// Não consulta o servidor: o texto foi guardado quando a atualização foi instalada.
+// O AppId precisa ser o mesmo usado para atualizar.
+procedure TForm1.ShowWhatsNew;
+var
+  LText: string;
+  LJson: TJSONValue;
+begin
+  LText := GlobalUpdate.AppId(cAPP_ID).ActualVersion(cVERSAO_ATUAL).GetWhatsNewJSON;
+  if LText = '' then Exit;
+  LJson := TJSONObject.ParseJSONValue(LText);
+  try
+    ShowResult('Novidades da versao ' + LJson.GetValue<string>('version', ''), LJson.GetValue<string>('notes', ''));
+  finally
+    LJson.Free;
+  end;
 end;
 
 { Idioma }

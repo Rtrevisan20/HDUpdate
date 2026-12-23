@@ -70,6 +70,14 @@ type
     (*================================================================================*)
     function GetVersionUpdate                                 : string;
     function GetUpdate                                        : boolean;
+    /// Ultimas versoes em JSON (modo Releases). Consulta o servidor: prefira chamar em thread
+    function GetReleasesJSON(ACount: Integer = 10)            : string;
+    /// True = a ultima consulta nao conseguiu falar com o servidor
+    function CheckFailed                                      : boolean;
+    /// Novidades da versao aberta em JSON, ou '' se nao ha o que mostrar. Marca como vistas
+    function GetWhatsNewJSON                                  : string;
+    /// Volta para uma versao menor que a instalada e ignora o aviso ate sair uma maior
+    procedure RevertRelease(const AVersion: string);
     procedure ThreadUpdate;
     procedure Standalone;
     procedure UpdateNow;
@@ -134,6 +142,14 @@ type
 
     function GetVersionUpdate                                         : string;
     function GetUpdate                                                : boolean;
+    /// Ultimas versoes em JSON (modo Releases). Consulta o servidor: prefira chamar em thread
+    function GetReleasesJSON(ACount: Integer = 10)            : string;
+    /// True = a ultima consulta nao conseguiu falar com o servidor
+    function CheckFailed                                      : boolean;
+    /// Novidades da versao aberta em JSON, ou '' se nao ha o que mostrar. Marca como vistas
+    function GetWhatsNewJSON                                  : string;
+    /// Volta para uma versao menor que a instalada e ignora o aviso ate sair uma maior
+    procedure RevertRelease(const AVersion: string);
     procedure UpdateNow;
     procedure ThreadUpdate;
     procedure Standalone;
@@ -146,6 +162,7 @@ implementation
 
 uses
   HDUpdate.Core.Check,
+  HDUpdate.Core.History,
   HDUpdate.Core.Utils,
   HDUpdate.Language.Consts.Factory,
   HDUpdate.View.Utils;
@@ -263,6 +280,47 @@ end;
 function THDUpdate.GetUpdate: boolean;
 begin
   Result := FModelCheck.CheckUpdate;
+end;
+
+function THDUpdate.GetReleasesJSON(ACount: Integer = 10): string;
+begin
+  Result := FModelCheck.GetReleasesJSON(ACount);
+end;
+
+function THDUpdate.CheckFailed: boolean;
+begin
+  Result := FModelCheck.CheckFailed;
+end;
+
+function THDUpdate.GetWhatsNewJSON: string;
+begin
+  Result := FModelCheck.GetWhatsNewJSON;
+end;
+
+procedure THDUpdate.RevertRelease(const AVersion: string);
+var
+  LInfo: TUpdateInfo;
+  LVersion: TFileVersion;
+begin
+  LInfo := FModelCheck.UpdateInfo;
+  if not LInfo.UseReleases or not TryParseVersion(AVersion, LVersion) or
+     not (LVersion < LInfo.ActualVersion) then
+  begin
+    FMessages := FFactoryConsts.Consts;
+    MSG := THDMessageDlg.New;
+    MSG.MsgTitle(FMessages.MsgTitle)
+     .MsgQuestion('')
+     .MsgBody(FMessages.RevertInvalid + AVersion)
+     .MsgIcon(TiError)
+     .MsgType(TyOK)
+     .DisplayMessage;
+    Exit;
+  end;
+
+  // Copia: a proxima atualizacao normal nao herda a volta
+  LInfo.RevertVersion := AVersion;
+  LInfo.VersionUpdate := LVersion.ToString;
+  HDUpdate.View.Utils.FMXUpdate(LInfo);
 end;
 
 function THDUpdate.GetVersionUpdate: string;

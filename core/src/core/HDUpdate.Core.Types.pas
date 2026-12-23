@@ -91,6 +91,8 @@ type
     // Asset type preference (Item 10)
     AssetType       : TAssetType;
     VersionUpdate   : string;
+    // Preenchido = volta para esta versao em vez de atualizar
+    RevertVersion   : string;
     // Manifest assinado: com PublicKeys preenchido, so aceita zip assinado
     AppId           : string;
     PublicKeys      : TStringArray;
@@ -118,7 +120,10 @@ type
     PublishedAt : TDateTime;
     function FindAsset(const AName: string; const AType: TAssetType = TAssetType.atAuto): TGitHubAsset;
     function GetVersion: TFileVersion;
+    function VersionText: string; // tag sem o 'v' inicial
   end;
+
+  TGitHubReleases = TArray<TGitHubRelease>;
 
 {$IFDEF MSWINDOWS}
 function GetFileVersion(FileName: string; out Version: TFileVersion): Boolean;
@@ -296,14 +301,16 @@ begin
   Result := Assets[0];
 end;
 
-function TGitHubRelease.GetVersion: TFileVersion;
-var
-  LTag: string;
+function TGitHubRelease.VersionText: string;
 begin
-  LTag := TagName;
-  if LTag.StartsWith('v', True) then
-    LTag := LTag.Substring(1);
-  Result := TFileVersion.Create(LTag);
+  Result := TagName;
+  if Result.StartsWith('v', True) then
+    Result := Result.Substring(1);
+end;
+
+function TGitHubRelease.GetVersion: TFileVersion;
+begin
+  Result := TFileVersion.Create(VersionText);
 end;
 
 end.

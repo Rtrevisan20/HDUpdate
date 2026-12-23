@@ -119,6 +119,7 @@
         <DCCReference Include="src\internet\HDUpdate.Internet.Factory.pas"/>
         <DCCReference Include="src\core\HDUpdate.Core.Commons.pas"/>
         <DCCReference Include="src\core\HDUpdate.Core.Updater.pas"/>
+        <DCCReference Include="src\core\HDUpdate.Core.History.pas"/>
         <DCCReference Include="src\core\HDUpdate.Core.Signature.pas"/>
         <DCCReference Include="src\core\HDUpdate.Core.Utils.pas"/>
         <DCCReference Include="src\core\HDUpdate.Core.Check.pas"/>

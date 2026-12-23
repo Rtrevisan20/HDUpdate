@@ -59,6 +59,10 @@ type
     function GetIniFile : TMemIniFile; overload;
     function GetStream  : TMemoryStream; overload;
     function NewHttpClient: THttpClient;
+    function GetApiText(const APath: string): string;
+    function ParseRelease(AJson: TJSONObject): TGitHubRelease;
+  protected
+    function ParseReleases(const AText: string; out AReleases: TGitHubReleases): Boolean;
   public
     constructor Create;
     destructor Destroy; override;
@@ -79,6 +83,8 @@ type
     procedure SetVersion    (aVersion    : String);
     // Releases (Item 8)
     function GetLatestRelease(out ARelease: TGitHubRelease): Boolean;
+    // Ultimas 30 releases, na ordem da API
+    function GetReleases(out AReleases: TGitHubReleases): Boolean;
     function GetReleaseAssetUrl(const ARelease: TGitHubRelease; const AAssetName: string;
                                 out AUrl: string; out ADigest: string;
                                 const AType: TAssetType = TAssetType.atAuto): Boolean;
@@ -402,84 +408,119 @@ end;
 { GitHub Releases (Item 8) }
 
 const
-  cRELEASES_API = '/releases/latest';
+  cRELEASES_API = '/releases';
+
+// GET em cBASEURL/usuario/repo + APath. '' = falha de rede ou resposta sem sucesso
+function TModelInternet.GetApiText(const APath: string): string;
+var
+  LHttp: THttpClient;
+  LStream: TMemoryStream;
+  LReader: TStreamReader;
+  LResponse: IHTTPResponse;
+begin
+  Result := '';
+  LHttp := NewHttpClient;
+  LStream := TMemoryStream.Create;
+  try
+    try
+      LResponse := LHttp.Get(cBASEURL + FGitUserName + '/' + FGitRepo + APath, LStream);
+      if (LResponse.StatusCode < 200) or (LResponse.StatusCode > 299) then Exit;
+      LStream.Position := 0;
+      LReader := TStreamReader.Create(LStream, TEncoding.UTF8, True);
+      try
+        Result := LReader.ReadToEnd;
+      finally
+        LReader.Free;
+      end;
+    except
+      Result := ''; // o chamador trata como erro de conexao
+    end;
+  finally
+    LHttp.Free;
+    LStream.Free;
+  end;
+end;
+
+function TModelInternet.ParseRelease(AJson: TJSONObject): TGitHubRelease;
+var
+  LAssets: TJSONArray;
+  LAsset: TJSONObject;
+  I: Integer;
+begin
+  Result := Default(TGitHubRelease);
+  Result.TagName    := AJson.GetValue<string>('tag_name', '');
+  Result.Name       := AJson.GetValue<string>('name', '');
+  Result.Body       := AJson.GetValue<string>('body', '');
+  Result.Prerelease := AJson.GetValue<Boolean>('prerelease', False);
+  Result.Draft      := AJson.GetValue<Boolean>('draft', False);
+  if not TryISO8601ToDate(AJson.GetValue<string>('published_at', ''), Result.PublishedAt) then
+    Result.PublishedAt := 0;
+
+  if not AJson.TryGetValue<TJSONArray>('assets', LAssets) then Exit;
+  SetLength(Result.Assets, LAssets.Count);
+  for I := 0 to LAssets.Count - 1 do
+  begin
+    if not (LAssets.Items[I] is TJSONObject) then Continue;
+    LAsset := TJSONObject(LAssets.Items[I]);
+    Result.Assets[I].Name               := LAsset.GetValue<string>('name', '');
+    Result.Assets[I].BrowserDownloadUrl := LAsset.GetValue<string>('browser_download_url', '');
+    Result.Assets[I].DigestSHA256       := LAsset.GetValue<string>('digest', '');
+    Result.Assets[I].Size               := LAsset.GetValue<Int64>('size', 0);
+    // Item 9.4: repositorio privado nao aceita browser_download_url com token (404).
+    // O endpoint da API com Accept: application/octet-stream responde 200.
+    Result.Assets[I].Id := LAsset.GetValue<Int64>('id', 0);
+    if Result.Assets[I].Id > 0 then
+      Result.Assets[I].ApiAssetUrl := Format('%s%s/%s/releases/assets/%d',
+        [cBASEURL, FGitUserName, FGitRepo, Result.Assets[I].Id]);
+  end;
+end;
 
 function TModelInternet.GetLatestRelease(out ARelease: TGitHubRelease): Boolean;
 var
-  FHttp   : THttpClient;
-  FStream : TMemoryStream;
-  FUrl    : string;
-  FReader : TStreamReader;
-  FJson   : TJSONObject;
-  FRes    : IHTTPResponse;
-  LAssets : TJSONArray;
-  LAsset  : TJSONValue;
-  i       : Integer;
+  LJson: TJSONObject;
 begin
   Result := False;
   ARelease := Default(TGitHubRelease);
-  FJson  := nil;
-
-  FUrl := cBASEURL + FGitUserName + '/' + FGitRepo + cRELEASES_API;
-  FHttp := NewHttpClient;
-  FStream := TMemoryStream.Create;
+  LJson := ParseJSONObjectSafe(GetApiText(cRELEASES_API + '/latest'));
+  if LJson = nil then Exit;
   try
-   try
-    FRes := FHttp.Get(FUrl, FStream);
-    if (FRes.StatusCode >= 200) and (FRes.StatusCode <= 299) and (FStream.Size > 0) then
-    begin
-      FStream.Position := 0;
-      FReader := TStreamReader.Create(FStream, TEncoding.UTF8, True);
-      try
-        FJson := ParseJSONObjectSafe(FReader.ReadToEnd);
-      finally
-        FReader.Free;
-      end;
-      if FJson <> nil then
-      begin
-        ARelease.TagName     := FJson.GetValue<string>('tag_name', '');
-        ARelease.Name        := FJson.GetValue<string>('name', '');
-        ARelease.Body        := FJson.GetValue<string>('body', '');
-        ARelease.Prerelease  := FJson.GetValue<Boolean>('prerelease', False);
-        ARelease.Draft       := FJson.GetValue<Boolean>('draft', False);
-        if not TryISO8601ToDate(FJson.GetValue<string>('published_at', ''), ARelease.PublishedAt) then
-          ARelease.PublishedAt := 0;
-
-        LAssets := FJson.GetValue<TJSONArray>('assets');
-        if LAssets <> nil then
-        begin
-          SetLength(ARelease.Assets, LAssets.Count);
-          for i := 0 to LAssets.Count - 1 do
-          begin
-            LAsset := LAssets.Items[i];
-            if LAsset is TJSONObject then
-            begin
-              ARelease.Assets[i].Name               := TJSONObject(LAsset).GetValue<string>('name', '');
-              ARelease.Assets[i].BrowserDownloadUrl := TJSONObject(LAsset).GetValue<string>('browser_download_url', '');
-              ARelease.Assets[i].DigestSHA256       := TJSONObject(LAsset).GetValue<string>('digest', '');
-              ARelease.Assets[i].Size               := TJSONObject(LAsset).GetValue<Int64>('size', 0);
-              // Item 9.4: repositorio privado nao aceita browser_download_url com token (404).
-              // O endpoint da API com Accept: application/octet-stream responde 200.
-              ARelease.Assets[i].Id := TJSONObject(LAsset).GetValue<Int64>('id', 0);
-              if ARelease.Assets[i].Id > 0 then
-                ARelease.Assets[i].ApiAssetUrl := Format(
-                  'https://api.github.com/repos/%s/%s/releases/assets/%d',
-                  [FGitUserName, FGitRepo, ARelease.Assets[i].Id]);
-            end;
-          end;
-        end;
-        Result := True;
-      end;
+    try
+      ARelease := ParseRelease(LJson);
+      Result := True;
+    except
+      ARelease := Default(TGitHubRelease); // JSON inesperado
     end;
-   except
-     // falha de rede ou JSON inesperado: o chamador trata como erro de conexao
-     Result   := False;
-     ARelease := Default(TGitHubRelease);
-   end;
   finally
-    FHttp.Free;
-    FStream.Free;
-    FJson.Free;
+    LJson.Free;
+  end;
+end;
+
+function TModelInternet.GetReleases(out AReleases: TGitHubReleases): Boolean;
+begin
+  Result := ParseReleases(GetApiText(cRELEASES_API + '?per_page=30'), AReleases);
+end;
+
+// False = o texto nao e uma lista de releases (falha de rede, erro da API)
+function TModelInternet.ParseReleases(const AText: string; out AReleases: TGitHubReleases): Boolean;
+var
+  LJson: TJSONValue;
+  LItem: TJSONValue;
+begin
+  AReleases := nil;
+  LJson := TJSONObject.ParseJSONValue(AText);
+  try
+    Result := LJson is TJSONArray;
+    if not Result then Exit;
+    try
+      for LItem in TJSONArray(LJson) do
+        if LItem is TJSONObject then
+          AReleases := AReleases + [ParseRelease(TJSONObject(LItem))];
+    except
+      AReleases := nil;
+      Result := False;
+    end;
+  finally
+    LJson.Free;
   end;
 end;
 

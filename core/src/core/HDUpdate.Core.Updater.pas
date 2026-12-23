@@ -38,6 +38,7 @@ uses
   HDUpdate.Internet.Interfaces,
   HDUpdate.Language.Interfaces,
   HDUpdate.Core.Types,
+  HDUpdate.Core.History,
   System.Classes,
   System.Generics.Collections,
   System.IniFiles,
@@ -57,7 +58,6 @@ type
     FUpdateFile     : string;
     // Item 9.5: nome real do asset baixado (Samples.exe / Client.zip)
     FUpdateFileName : string;
-    FInternet       : IModelInternet;
     FUseReleases      : Boolean;
     FReleaseAssetName : string;
     FVersionAtual     : TFileVersion;
@@ -71,7 +71,15 @@ type
     FExpectedAssetSHA256 : string;
     FAppId            : string;
     FPublicKeys       : TStringArray; // preenchido = exige manifest assinado
+    FRevertVersion    : string;       // preenchido = volta para esta versao
+    FRejected         : Boolean;      // o erro ja foi mostrado e tentar de novo nao resolve
+    FHighestVersion   : TFileVersion; // maior versao publicada no momento da volta
+    FPublished        : TGitHubRelease; // novidades a guardar; no modo classico, so o Body
+    FHistory          : TUpdateHistory;
+    function  FindRevertRelease(out ARelease: TGitHubRelease): Boolean;
+    procedure SaveHistory;
   protected
+    FInternet        : IModelInternet;
     FExpectedVersion : TFileVersion; // versao anunciada pela release/ini
     FView   : IUpdateView;
     FConsts : IFactoryConsts;
@@ -195,6 +203,8 @@ begin
   FRestartApp           := False;
   FUseReleases          := UpdateInfo.UseReleases;
   FVersionAtual         := UpdateInfo.ActualVersion;
+  FRevertVersion        := UpdateInfo.RevertVersion;
+  FHistory              := TUpdateHistory.Create(UpdateInfo);
 
   if UpdateInfo.RootPath.IsEmpty then
     FRootPath := IncludeTrailingPathDelimiter(ExtractFileDir(ParamStr(0)))
@@ -263,10 +273,49 @@ begin
   Result := HDUpdate.Core.Utils.LaunchUpdateApp(AFileName, True);
 end;
 
+// Versao desejada pelo usuario: precisa estar publicada e ser menor que a instalada
+function TUpdater.FindRevertRelease(out ARelease: TGitHubRelease): Boolean;
+var
+  LAll: TGitHubReleases;
+  LRelease: TGitHubRelease;
+  LVersion: TFileVersion;
+begin
+  Result := False;
+  ARelease := Default(TGitHubRelease);
+  if not FInternet.GetReleases(LAll) then Exit;
+
+  FHighestVersion := FVersionAtual;
+  for LRelease in LAll do
+    if not LRelease.Draft and not LRelease.Prerelease and (LRelease.GetVersion > FHighestVersion) then
+      FHighestVersion := LRelease.GetVersion;
+
+  if TryParseVersion(FRevertVersion, LVersion) and (LVersion < FVersionAtual) then
+    for LRelease in SelectReleases(LAll, FReleaseAssetName, FAssetType) do
+      if LRelease.GetVersion = LVersion then
+      begin
+        ARelease := LRelease;
+        Exit(True);
+      end;
+
+  FRejected := True;
+  SyncMessageError(FConsts.Consts.RevertInvalid + FRevertVersion);
+end;
+
+procedure TUpdater.SaveHistory;
+begin
+  if FRevertVersion <> '' then
+    FHistory.Ignore(FHighestVersion)
+  // UpdateFromFile nao consulta versao: FExpectedVersion fica zerado
+  else if FExpectedVersion > FVersionAtual then
+    FHistory.SaveNotes(FExpectedVersion, FPublished);
+end;
+
 procedure TUpdater.Done;
 var
   LLaunched: Boolean;
 begin
+  SaveHistory;
+
   // 0. Avisa ANTES de abrir o novo executavel/instalador. A mensagem e modal: se o
   //    lancamento viesse primeiro, o instalador rodaria com este app ainda aberto
   //    (esperando o OK) e nao conseguiria sobrescrever o .exe em uso.
@@ -410,7 +459,9 @@ var
   LAsset: TGitHubAsset;
   LAssetType: TAssetType;
   LUrl: string;
+  LFound: Boolean;
 begin
+  FRejected := False;
   // View
   SyncView(
     procedure
@@ -423,8 +474,13 @@ begin
 
   if FUseReleases then
   begin
-    if FInternet.GetLatestRelease(LRelease) then
+    if FRevertVersion <> '' then
+      LFound := FindRevertRelease(LRelease)
+    else
+      LFound := FInternet.GetLatestRelease(LRelease);
+    if LFound then
     begin
+      FPublished := LRelease;
       FileVersion := LRelease.GetVersion;
       FExpectedVersion := FileVersion;
       SyncView(
@@ -432,7 +488,7 @@ begin
         begin
           FView.Version := Format(FConsts.Consts.Version, [FileVersion.ToString]);
         end);
-      if FileVersion > FVersionAtual then
+      if (FRevertVersion <> '') or (FileVersion > FVersionAtual) then
       begin
         LAssetType := FAssetType;
         if FInternet.GetReleaseAssetUrl(LRelease, FReleaseAssetName, LUrl, FExpectedAssetSHA256, LAssetType) then
@@ -460,6 +516,7 @@ begin
         end);
 
     FExpectedVersion := FileVersion;
+    FPublished.Body  := FInternet.UpdateLog; // mesmo ini lido acima
 
     FUpdateURL := FInternet.GetURLUpdateINI;
     Result     := FUpdateURL <> '';
@@ -634,7 +691,7 @@ begin
   end;
 
   LVersion := TFileVersion.Create(LVersionText);
-  Result := (LVersionText <> '') and (LVersion >= FVersionAtual) and
+  Result := (LVersionText <> '') and ((FRevertVersion <> '') or (LVersion >= FVersionAtual)) and
             ((FAppId = '') or SameText(LApp, FAppId));
   // UpdateFromFile nao passa pela consulta, entao nao ha versao anunciada
   if Result and (FUpdateFile = '') then
@@ -873,6 +930,8 @@ begin
   if not GetDownloadInfo then
      if FIsAbort then
       Exit(TUpdateResult.Abort)
+    else if FRejected then
+      Exit(TUpdateResult.Fail)
     else if SyncErrorMessage(FConsts.Consts.ConnectionError) then
       Exit(TUpdateResult.TryAgain)
     else

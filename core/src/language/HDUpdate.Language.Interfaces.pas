@@ -65,6 +65,7 @@ type
     // Manifest assinado
     function SignatureInvalid     : string;
     function PackageMismatch      : string;
+    function RevertInvalid        : string;
   end;
 
   IFactoryConsts = interface

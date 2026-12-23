@@ -14,6 +14,7 @@ uses
   HDUpdate.Core.Types in '..\core\src\core\HDUpdate.Core.Types.pas',
   HDUpdate.Core.Update.Thread in '..\core\src\core\HDUpdate.Core.Update.Thread.pas',
   HDUpdate.Core.Updater in '..\core\src\core\HDUpdate.Core.Updater.pas',
+  HDUpdate.Core.History in '..\core\src\core\HDUpdate.Core.History.pas',
   HDUpdate.Core.Signature in '..\core\src\core\HDUpdate.Core.Signature.pas',
   HDUpdate.Core.Utils in '..\core\src\core\HDUpdate.Core.Utils.pas',
   HDUpdate.Internet.Factory in '..\core\src\internet\HDUpdate.Internet.Factory.pas',
@@ -137,6 +138,14 @@ begin
     Writeln(' Use somente quando a release tiver um unico asset por extensao)');
     ConfigureReleases('');
     CheckAndReport;
+
+    Writeln('--- Exemplo 7: Ultimas versoes em JSON ---');
+    Writeln('(canRevert = da para voltar com RevertRelease)');
+    ConfigureReleases('Console.zip');
+    Writeln(GlobalUpdate.GetReleasesJSON);
+    if GlobalUpdate.CheckFailed then
+      Writeln('Falha na consulta. Verifique a conexao, o token e o repositorio.');
+    Writeln('');
 
     Writeln('Pressione ENTER para sair...');
     Readln;

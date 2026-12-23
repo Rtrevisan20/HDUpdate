@@ -53,7 +53,6 @@ type
     FTitulo           : String;
     FExeUpdateApp     : string;
     FKillTaskApp      : TFileName;
-    FModelInternet    : IModelInternet;
     FVersionAtual     : TFileVersion;
     FExtractNames     : TStringArray;
     FUseReleases      : Boolean;
@@ -65,6 +64,8 @@ type
     FChecking         : Integer; // 1 = checagem em andamento (TInterlocked)
     FCheckFailed      : Boolean;
     function DoCheck(const AActual: TFileVersion; out AVersion: TFileVersion): Boolean;
+  protected
+    FModelInternet    : IModelInternet;
   public
     constructor Create;
     destructor Destroy; override;
@@ -75,6 +76,8 @@ type
     function  GetVersionUpdate  : TFileVersion;
     function  CheckUpdate       : boolean;
     function  CheckFailed       : boolean;
+    function  GetReleasesJSON(ACount: Integer): string;
+    function  GetWhatsNewJSON   : string;
     (*=================================================================*)
     function ActualVersion        (aActualVersion : TFileVersion)     : IModelCheck;
     function GitAuth              (aGitAuth       : Boolean = False)  : IModelCheck;
@@ -103,6 +106,7 @@ type
 implementation
 
 uses
+  HDUpdate.Core.History,
   HDUpdate.Internet.Factory,
   System.Classes,
   System.SyncObjs;
@@ -139,8 +143,29 @@ begin
     Result := LVersion > AActual;
   end;
 
-  AVersion     := LVersion;
   FCheckFailed := False;
+  // O usuario voltou de versao: nao oferece de novo ate sair uma maior
+  if (LVersion > AActual) and (LVersion <= TUpdateHistory.Create(FUpdateInfo).IgnoredVersion) then
+    Exit(False);
+  AVersion := LVersion;
+end;
+
+function TModelCheck.GetReleasesJSON(ACount: Integer): string;
+var
+  LReleases: TGitHubReleases;
+begin
+  FCheckFailed := False;
+  LReleases := nil;
+  if FUpdateInfo.UseReleases then
+    FCheckFailed := not FModelInternet.GetReleases(LReleases);
+  Result := ReleasesToJSON(
+    SelectReleases(LReleases, FUpdateInfo.ReleaseAssetName, FUpdateInfo.AssetType),
+    FVersionAtual, ACount);
+end;
+
+function TModelCheck.GetWhatsNewJSON: string;
+begin
+  Result := TUpdateHistory.Create(FUpdateInfo).TakeNotes(FVersionAtual);
 end;
 
 function TModelCheck.CheckUpdate: boolean;

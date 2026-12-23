@@ -52,6 +52,7 @@ contains
   HDUpdate.Internet.Factory in 'src\internet\HDUpdate.Internet.Factory.pas',
   HDUpdate.Core.Commons in 'src\core\HDUpdate.Core.Commons.pas',
   HDUpdate.Core.Updater in 'src\core\HDUpdate.Core.Updater.pas',
+  HDUpdate.Core.History in 'src\core\HDUpdate.Core.History.pas',
   HDUpdate.Core.Signature in 'src\core\HDUpdate.Core.Signature.pas',
   HDUpdate.Core.Utils in 'src\core\HDUpdate.Core.Utils.pas',
   HDUpdate.Core.Check in 'src\core\HDUpdate.Core.Check.pas',
