@@ -1,11 +1,11 @@
 {
 	"hash": "d41d8cd98f00b204e9800998ecf8427e",
-	"updated": "2026-12-23T15:04:02-03:00",
+	"updated": "2026-12-23T15:47:00-03:00",
 	"installedModules": {
 		"https://github.com/rtrevisan20/hdmessagedlg": {
 			"name": "github_com_rtrevisan20_hdmessagedlg",
-			"version": "2.1.0",
-			"hash": "d9426f4f51a5f3ef1c9c69c7e8ff92f5",
+			"version": "2.1.1",
+			"hash": "708168219a6d98cdd68f5782f79f7adb",
 			"artifacts": {}
 		}
 	}
