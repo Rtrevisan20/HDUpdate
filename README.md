@@ -50,6 +50,8 @@ begin
     .ReleaseAssetName('Samples.zip') // Nome específico do asset; OBRIGATÓRIO se a release tiver 2+ assets da mesma extensão (requisitos acima)
     .AssetType(TAssetType.atAuto)   // atZip, atExe, atAuto (padrão: atAuto - prefere .zip, fallback .exe)
     .VerifyExtractedFiles(True)     // True = Valida hash dos arquivos extraídos via manifest.json (padrão: False)
+    .AppId('MeuApp')                // Nome do app no manifest assinado (GenerateManifest --app); também separa os dados de cada app no computador
+    .PublicKeys(['chave pública'])  // Exige zip assinado por uma destas chaves (padrão: vazio = desligado)
     .Language('pt-BR');             // Idioma: 'pt-BR', 'en-US' (padrão: pt-BR)
 end;
 ```
@@ -127,7 +129,7 @@ app errado.
 é **recusado**. No modo Clássico não há fonte de hash e a opção não tem efeito.
 
 **`.VerifyExtractedFiles(True)`** (opcional): valida o SHA-256 dos arquivos extraídos
-contra o `manifest.json` + raiz do zip (pode ser gerado com `tools\GenerateManifest.exe`
+contra o `manifest.json` + raiz do zip (pode ser gerado com o `GenerateManifest`
 `App.zip`, que injeta o manifest dentro do zip). Vale para `&ALL` e para extração seletiva.
 A atualização é **recusada**, e os arquivos originais são restaurados, quando o zip não tem
 manifest, quando um hash não confere ou quando um arquivo extraído não está no manifest.
@@ -143,6 +145,10 @@ manifest, quando um hash não confere ou quando um arquivo extraído não está 
 Os hashes detectam arquivo corrompido, mas quem invadir a conta do GitHub pode trocar o zip e
 os hashes juntos. Com o manifest assinado, o app só aceita pacotes gerados por quem tem a chave
 privada. Não é preciso certificado digital: a assinatura é ECDSA P-256, nativa do Windows.
+
+**Antes de começar:** o repositório traz só o código-fonte da ferramenta. Abra
+`tools/GenerateManifest.dproj` no Delphi e compile. O executável fica em
+`tools\Win32\Debug\GenerateManifest.exe` (a pasta muda conforme a plataforma e a configuração).
 
 **1. Crie as chaves, uma única vez por app:**
 
@@ -174,7 +180,8 @@ A atualização é recusada, sem alterar nenhum arquivo, quando:
 - a assinatura falta ou não confere, ou algum arquivo foi trocado, acrescentado ou removido;
 - `--app` é diferente do `AppId`;
 - `--version` é diferente da versão anunciada (tag da release ou `Version` do `updates.ini`)
-  ou menor que a `ActualVersion`.
+  ou menor que a `ActualVersion`. No `RevertRelease`, a versão pode ser menor, mas precisa ser
+  exatamente a escolhida pelo usuário.
 
 Observações:
 
@@ -261,8 +268,16 @@ begin
     .UpdateNow              // Atualiza o sistema
     .ThreadUpdate           // Atualiza o sistema em sistemas console
     .Standalone;            // Chama um atualizador externo e fecha o sistema aberto
+
+  GlobalUpdate.CheckFailed;              // True = a última consulta não conseguiu falar com o servidor
+  GlobalUpdate.GetReleasesJSON;          // Últimas 10 versões em JSON (modo Releases)
+  GlobalUpdate.RevertRelease('1.1.19');  // Volta para uma versão menor que a instalada (modo Releases)
+  GlobalUpdate.GetWhatsNewJSON;          // Novidades da versão em JSON; '' = nada a mostrar
 end;
 ```
+
+Veja os detalhes em [Voltar para uma versão anterior](#voltar-para-uma-versão-anterior) e
+[Novidades da versão](#novidades-da-versão).
 
 ## ☕ Exemplos de uso
 
