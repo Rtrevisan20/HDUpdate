@@ -8,7 +8,10 @@ HDUpdate foi projetado para ser uma forma simples e elegante de fazer atualizaç
 
 ```sh
 boss install github.com/Rtrevisan20/HDUpdate
+boss install
 ```
+
+O segundo comando é necessário: o primeiro instala só o HDUpdate, e o segundo traz o HDMessageDlg, que ele usa.
 
 ### ⚙️ Instalação Manual
 
