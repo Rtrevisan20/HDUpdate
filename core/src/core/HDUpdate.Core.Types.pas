@@ -164,11 +164,16 @@ end;
 constructor TFileVersion.Create(VersionStr: string);
 var
   A: TArray<string>;
+  LSuffix: Integer;
 begin
   Major   := 0;
   Minor   := 0;
   Release := 0;
   Build   := 0;
+  // Ignora sufixo de pre-release/metadata: '1.0.0.11-beta' -> '1.0.0.11'
+  LSuffix := VersionStr.IndexOfAny(['-', '+']);
+  if LSuffix >= 0 then
+    VersionStr := VersionStr.Substring(0, LSuffix);
   A := VersionStr.Split(['.']);
   try
     if High(A) >= 0 then Major   := A[0].Trim.ToInteger;

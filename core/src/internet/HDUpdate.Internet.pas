@@ -58,6 +58,7 @@ type
     FVersionAtual : string;
     function GetIniFile : TMemIniFile; overload;
     function GetStream  : TMemoryStream; overload;
+    function NewHttpClient: THttpClient;
   public
     constructor Create;
     destructor Destroy; override;
@@ -86,6 +87,9 @@ type
 
 var
   ProxySettings: TProxySettings;
+  // Timeouts HTTP em ms. O de resposta vale por leitura, nao para o download inteiro.
+  HttpConnectionTimeout : Integer = 15000;
+  HttpResponseTimeout   : Integer = 60000;
 
 implementation
 
@@ -109,6 +113,17 @@ begin
   except
     LVal.Free;
   end;
+end;
+
+// Ponto unico de configuracao do cliente: proxy, timeouts e token
+function TModelInternet.NewHttpClient: THttpClient;
+begin
+  Result := THttpClient.Create;
+  Result.ProxySettings     := ProxySettings;
+  Result.ConnectionTimeout := HttpConnectionTimeout;
+  Result.ResponseTimeout   := HttpResponseTimeout;
+  if FGitAuth then // Se for repositorio privado precisa do token
+    Result.CustHeaders.Add('Authorization', 'Bearer ' + FGitToken);
 end;
 
 constructor TModelInternet.Create;
@@ -146,10 +161,7 @@ begin
     end);
   FStream := TFileStream.Create(APath, fmCreate);
     try
-      FHttp := THttpClient.Create;
-      FHttp.ProxySettings := ProxySettings;
-      if FGitAuth then
-        FHttp.CustHeaders.Add('Authorization', 'Bearer ' + FGitToken);
+      FHttp := NewHttpClient;
       // Item 9.4: o endpoint de asset da API exige Accept: application/octet-stream
       if aDownURL.Contains('/releases/assets/') then
         FHttp.CustHeaders.Add('Accept', 'application/octet-stream');
@@ -159,8 +171,8 @@ begin
             FResponse := FHttp.Get(aDownURL, FStream);
             Result := Assigned(FResponse) and (FResponse.StatusCode >= 200) and (FResponse.StatusCode <= 299) and (FStream.Size > 0);
           except
-            on ENetHTTPException do
-              Result := False;
+            // Qualquer falha: segue para apagar o arquivo parcial
+            Result := False;
           end;
         finally
           FHttp.Free;
@@ -193,12 +205,8 @@ begin
   try
     try
       FUrl  := cBASEURL+FGitUserName+'/'+FGitRepo+cCONTENTS+FGitIni;
-      FHttp := THttpClient.Create;
+      FHttp := NewHttpClient;
       try
-        if FGitAuth then // Se for repositorio privado precisa do token
-          FHttp.CustHeaders.Add('Authorization', 'Bearer ' + FGitToken);
-
-        FHttp.ProxySettings := ProxySettings;
         FRes := FHttp.Get(FUrl, FIniStream);
         if (FRes.StatusCode < 200) or (FRes.StatusCode > 299) then
           raise Exception.Create('Não foi possível conectar ao servidor!');
@@ -254,21 +262,22 @@ begin
   Result := '';
   FJson  := nil;
 
-  if not Assigned(FIni) then
-    FIni := GetIniFile;
+  TMonitor.Enter(Self);
+  try
+    if not Assigned(FIni) then
+      FIni := GetIniFile;
+    if FIni = nil then
+      Exit;
+    FPathDownload := FIni.ReadString(FIniKeyName, 'Download', '');
+  finally
+    TMonitor.Exit(Self);
+  end;
 
-  if FIni = nil then
-    Exit;
-
-  FPathDownload := FIni.ReadString(FIniKeyName, 'Download', '');
   FUrl          := cBASEURL+FGitUserName+'/'+FGitRepo+cCONTENTS+FPathDownload;
-  FHttp         := THttpClient.Create;
+  FHttp         := NewHttpClient;
   FStream       := TMemoryStream.Create;
   try
-    if FGitAuth then // Se for repositorio privado precisa do token
-      FHttp.CustHeaders.Add('Authorization', 'Bearer ' + FGitToken);
-
-    FHttp.ProxySettings := ProxySettings;
+   try
     FRes := FHttp.Get(FUrl, FStream);
     if (FRes.StatusCode >= 200) and (FRes.StatusCode <= 299) and (FStream.Size > 0) then
     begin
@@ -280,8 +289,11 @@ begin
         FReader.Free;
       end;
       if FJson <> nil then
-        Result := FJson.GetValue<string>(cDOWNLOAD_URL);
+        Result := FJson.GetValue<string>(cDOWNLOAD_URL, '');
     end;
+   except
+     Result := ''; // falha de rede: o chamador trata como erro de conexao
+   end;
   finally
     FHttp.Free;
     FStream.Free;
@@ -289,20 +301,24 @@ begin
   end;
 end;
 
+// Le a versao publicada no ini. True = versao lida (quem chama compara com a atual).
+// Sempre baixa o ini de novo: com o cache, um app aberto ha dias nunca via a versao nova.
 function TModelInternet.GetVersionUpdate(out AVersion: TFileVersion) : boolean;
+var
+  LVersion: string;
 begin
-  Result  := False;
-  if not Assigned(FIni) then
+  LVersion := '';
+  TMonitor.Enter(Self);
+  try
+    FreeAndNil(FIni);
     FIni := GetIniFile;
-
-  if FIni <> nil then
-  begin
-    AVersion := TFileVersion.Create(FIni.ReadString(FIniKeyName, 'Version', ''));
-    if FVersionAtual < AVersion.ToString then
-      Result   := True else
-      Result   := False;
-  end else
-    AVersion := TFileVersion.Create('0.0.0.0');
+    if FIni <> nil then
+      LVersion := FIni.ReadString(FIniKeyName, 'Version', '');
+  finally
+    TMonitor.Exit(Self);
+  end;
+  AVersion := TFileVersion.Create(LVersion);
+  Result   := LVersion <> '';
 end;
 
 function TModelInternet.GetIniFile: TMemIniFile;
@@ -350,13 +366,16 @@ end;
 
 function TModelInternet.UpdateLog: string;
 begin
-  if not Assigned(FIni) then
-    FIni := GetIniFile;
-
-  if FIni = nil then
-    Exit('');
-
-  Result := FIni.ReadString(FIniKeyName, 'Log', '');
+  TMonitor.Enter(Self);
+  try
+    if not Assigned(FIni) then
+      FIni := GetIniFile;
+    if FIni = nil then
+      Exit('');
+    Result := FIni.ReadString(FIniKeyName, 'Log', '');
+  finally
+    TMonitor.Exit(Self);
+  end;
 end;
 
 procedure TModelInternet.SetGitIni(aGitIni: String);
@@ -402,13 +421,10 @@ begin
   FJson  := nil;
 
   FUrl := cBASEURL + FGitUserName + '/' + FGitRepo + cRELEASES_API;
-  FHttp := THttpClient.Create;
+  FHttp := NewHttpClient;
   FStream := TMemoryStream.Create;
   try
-    if FGitAuth then
-      FHttp.CustHeaders.Add('Authorization', 'Bearer ' + FGitToken);
-
-    FHttp.ProxySettings := ProxySettings;
+   try
     FRes := FHttp.Get(FUrl, FStream);
     if (FRes.StatusCode >= 200) and (FRes.StatusCode <= 299) and (FStream.Size > 0) then
     begin
@@ -426,7 +442,8 @@ begin
         ARelease.Body        := FJson.GetValue<string>('body', '');
         ARelease.Prerelease  := FJson.GetValue<Boolean>('prerelease', False);
         ARelease.Draft       := FJson.GetValue<Boolean>('draft', False);
-        ARelease.PublishedAt := ISO8601ToDate(FJson.GetValue<string>('published_at', ''));
+        if not TryISO8601ToDate(FJson.GetValue<string>('published_at', ''), ARelease.PublishedAt) then
+          ARelease.PublishedAt := 0;
 
         LAssets := FJson.GetValue<TJSONArray>('assets');
         if LAssets <> nil then
@@ -454,6 +471,11 @@ begin
         Result := True;
       end;
     end;
+   except
+     // falha de rede ou JSON inesperado: o chamador trata como erro de conexao
+     Result   := False;
+     ARelease := Default(TGitHubRelease);
+   end;
   finally
     FHttp.Free;
     FStream.Free;

@@ -27,158 +27,116 @@ uses
   HDUpdate.View.Update.Thread in '..\core\src\view\HDUpdate.View.Update.Thread.pas',
   HDUpdate.View.Utils in '..\core\src\view\HDUpdate.View.Utils.pas';
 
+const
+  cVERSAO_ATUAL = '1.0.0';
+
+// GlobalUpdate é uma instância única: o que um exemplo configura continua valendo
+// para o próximo. Por isso todas as opções voltam ao padrão aqui.
+procedure ConfigureCommon;
+begin
+  // Timeouts HTTP em ms (opcional)
+  HttpConnectionTimeout := 15000;
+  HttpResponseTimeout   := 60000; // por leitura, não pelo download inteiro
+
+  GlobalUpdate
+    .GitAuth(True)
+    .GitToken(GetGitToken)
+    .GitUserName('Rtrevisan20')
+    .GitRepo('Updates')
+    .ActualVersion(cVERSAO_ATUAL)
+    .ExtractNames(['&ALL'])
+    .ExeUpdateApp('Console.exe')
+    .UseReleases(False)
+    .ReleaseAssetName('')
+    .AssetType(TAssetType.atAuto)
+    .RequireAssetHash(False)
+    .VerifyExtractedFiles(False)
+    .Language('pt-BR');
+end;
+
+// Modo clássico: branch master + updates.ini
+procedure ConfigureClassic;
+begin
+  ConfigureCommon;
+  GlobalUpdate
+    .GitIni('updates.ini')
+    .IniKeyName('HDUpdate.Console');
+end;
+
+// Modo Releases: /releases/latest
+procedure ConfigureReleases(const AAssetName: string);
+begin
+  ConfigureCommon;
+  GlobalUpdate
+    .UseReleases(True)
+    // Obrigatório quando a release tem mais de um asset com a mesma extensão.
+    // Com o nome informado, o AssetType não interfere na escolha
+    .ReleaseAssetName(AAssetName)
+    // Confere o SHA-256 do download. Asset sem digest na API é recusado
+    .RequireAssetHash(True);
+end;
+
+// Só consulta: este exemplo não baixa nem instala nada
+procedure CheckAndReport;
+var
+  LAvailable: Boolean;
+  LVersion: TFileVersion;
+begin
+  LAvailable := GlobalUpdate.GetUpdate;
+  LVersion   := TFileVersion.Create(GlobalUpdate.GetVersionUpdate);
+
+  if LAvailable then
+    Writeln('Atualizacao disponivel: ', LVersion.ToString)
+  // GetVersionUpdate devolve 0.0.0.0 quando não consegue consultar o servidor
+  else if LVersion = TFileVersion.Create('') then
+    Writeln('Falha na consulta. Verifique a conexao, o token e o repositorio.')
+  else if LVersion > TFileVersion.Create(cVERSAO_ATUAL) then
+    Writeln('Versao ', LVersion.ToString, ' publicada, mas sem o asset esperado.')
+  else
+    Writeln('Sistema ja esta na ultima versao: ', LVersion.ToString);
+
+  Writeln('');
+end;
+
 begin
   try
     ReportMemoryLeaksOnShutdown := True;
 
     Writeln('=== HDUpdate Sample - Console ===');
-    Writeln('Testando novas funcionalidades (Releases + i18n + Hash)');
+    Writeln('Consulta de atualizacoes (modo classico e Releases)');
     Writeln('');
 
-    // Exemplo 1: Modo clássico (via updates.ini no branch padrão)
-    Writeln('--- Exemplo 1: Modo clássico (branch master) ---');
-    GlobalUpdate
-      .GitAuth(True)
-      .GitToken(GetGitToken)
-      .GitRepo('Updates')
-      .GitUserName('Rtrevisan20')
-      .GitIni('updates.ini')
-      .IniKeyName('HDUpdate.Console')
-      .ActualVersion('1.0.0')
-      .ExtractNames(['&ALL'])
-      .Language('pt-BR');  // Item 9: i18n runtime
+    Writeln('--- Exemplo 1: Modo classico (updates.ini) ---');
+    ConfigureClassic;
+    CheckAndReport;
 
-    if GlobalUpdate.GetUpdate then
-    begin
-      Writeln('Atualizacao disponivel: ', GlobalUpdate.GetVersionUpdate);
-      Writeln('Log: ', GlobalUpdate.GetVersionUpdate);
-    end
-    else
-      Writeln('Sistema ja esta na ultima versao.');
+    Writeln('--- Exemplo 2: Modo classico + hash dos arquivos extraidos ---');
+    Writeln('(Ao atualizar, exige manifest.json no zip: GenerateManifest.exe Console.zip)');
+    ConfigureClassic;
+    GlobalUpdate.VerifyExtractedFiles(True);
+    CheckAndReport;
 
-    Writeln('');
+    Writeln('--- Exemplo 3: Modo Releases + hash do download ---');
+    ConfigureReleases('Console.zip');
+    CheckAndReport;
 
-    // Exemplo 2: Modo Releases (GitHub Releases API) - Item 8
-    Writeln('--- Exemplo 2: Modo Releases (GitHub Releases API) ---');
-    GlobalUpdate
-      .GitAuth(True)
-      .GitToken(GetGitToken)
-      .GitRepo('Updates')
-      .GitUserName('Rtrevisan20')
-      .ActualVersion('1.0.0')
-      .ExtractNames(['&ALL'])
-      .UseReleases(True)             // Item 8: usa /releases/latest
-      .RequireAssetHash(True)        // Item 8: valida SHA-256 do asset
-      .ReleaseAssetName('Console.zip') // Item 8: asset especifico (opcional)
-      .Language('pt-BR');
+    Writeln('--- Exemplo 4: Modo Releases + hash do download e dos arquivos extraidos ---');
+    ConfigureReleases('Console.zip');
+    GlobalUpdate.VerifyExtractedFiles(True);
+    CheckAndReport;
 
-    if GlobalUpdate.GetUpdate then
-    begin
-      Writeln('Release encontrada: ', GlobalUpdate.GetVersionUpdate);
-      Writeln('Download URL: ', GlobalUpdate.GetVersionUpdate);
-    end
-    else
-      Writeln('Nenhuma release nova disponivel.');
+    Writeln('--- Exemplo 5: Modo Releases com asset .exe ---');
+    Writeln('(Ao atualizar, o .exe e conferido pelo digest e executado, sem extracao)');
+    ConfigureReleases('Console.exe');
+    GlobalUpdate.AssetType(TAssetType.atExe);
+    CheckAndReport;
 
-    Writeln('');
+    Writeln('--- Exemplo 6: Modo Releases sem nome de asset (atAuto) ---');
+    Writeln('(Pega o primeiro .zip ou, se nao houver, o primeiro .exe.');
+    Writeln(' Use somente quando a release tiver um unico asset por extensao)');
+    ConfigureReleases('');
+    CheckAndReport;
 
-    // Exemplo 3: Com verificação de hash dos arquivos extraídos - Item 9
-    Writeln('--- Exemplo 3: Verificacao de hash dos arquivos extraidos ---');
-    Writeln('(Requer manifest.json no zip com hashes SHA-256)');
-    GlobalUpdate
-      .GitAuth(True)
-      .GitToken(GetGitToken)
-      .GitRepo('Updates')
-      .GitUserName('Rtrevisan20')
-      .ActualVersion('1.0.0')
-      .ExtractNames(['&ALL'])
-      .UseReleases(True)
-      .RequireAssetHash(True)
-      .VerifyExtractedFiles(True)    // Item 9: valida manifest.json
-      .Language('en-US');
-
-    if GlobalUpdate.GetUpdate then
-    begin
-      Writeln('Atualizacao com verificacao de hash disponivel.');
-    end
-    else
-      Writeln('Nenhuma atualizacao ou falha na validacao.');
-
-    Writeln('');
-
-    // Exemplo 4: Usando AssetType para preferir .exe (instalador) - Item 10
-    Writeln('--- Exemplo 4: AssetType atExe (instalador) ---');
-    Writeln('(Prefere instalador .exe na release e executa de forma visivel)');
-    GlobalUpdate
-      .GitAuth(True)
-      .GitToken(GetGitToken)
-      .GitRepo('Updates')
-      .GitUserName('Rtrevisan20')
-      .ActualVersion('1.0.0')
-      .ExtractNames(['&ALL'])
-      .UseReleases(True)
-      .AssetType(TAssetType.atExe)      // Item 10: prefere instalador .exe
-      .RequireAssetHash(True)           // Exige hash SHA-256
-      .VerifyExtractedFiles(True)       // Valida manifest.json se for .zip
-      .Language('pt-BR');
-
-    if GlobalUpdate.GetUpdate then
-    begin
-      Writeln('Instalador .exe encontrado na release.');
-      Writeln('Executara o instalador de forma visivel para o usuario.');
-    end
-    else
-      Writeln('Nenhum instalador .exe encontrado na release.');
-
-    Writeln('');
-
-    // Exemplo 5: AssetType atAuto (padrão - prefere .zip, fallback .exe) - Item 10
-    Writeln('--- Exemplo 5: AssetType atAuto (padrão) ---');
-    Writeln('(Prefere .zip, faz fallback para .exe se não encontrar .zip)');
-    GlobalUpdate
-      .GitAuth(True)
-      .GitToken(GetGitToken)
-      .GitRepo('Updates')
-      .GitUserName('Rtrevisan20')
-      .ActualVersion('1.0.0')
-      .ExtractNames(['&ALL'])
-      .UseReleases(True)
-      .AssetType(TAssetType.atAuto)     // Item 10: padrão - prefere .zip, fallback .exe
-      .RequireAssetHash(True)
-      .Language('pt-BR');
-
-    if GlobalUpdate.GetUpdate then
-    begin
-      Writeln('Asset encontrado (preferencia: .zip -> .exe).');
-    end
-    else
-      Writeln('Nenhum asset compativel encontrado.');
-
-    Writeln('');
-
-    // Exemplo 6: AssetType atZip (força apenas .zip) - Item 10
-    Writeln('--- Exemplo 6: AssetType atZip (apenas .zip) ---');
-    Writeln('(Força download apenas do asset .zip)');
-    GlobalUpdate
-      .GitAuth(True)
-      .GitToken(GetGitToken)
-      .GitRepo('Updates')
-      .GitUserName('Rtrevisan20')
-      .ActualVersion('1.0.0')
-      .ExtractNames(['&ALL'])
-      .UseReleases(True)
-      .AssetType(TAssetType.atZip)      // Item 10: apenas .zip
-      .RequireAssetHash(True)
-      .Language('pt-BR');
-
-    if GlobalUpdate.GetUpdate then
-    begin
-      Writeln('Asset .zip encontrado na release.');
-    end
-    else
-      Writeln('Nenhum asset .zip encontrado na release.');
-
-    Writeln('');
     Writeln('Pressione ENTER para sair...');
     Readln;
 

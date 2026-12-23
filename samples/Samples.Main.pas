@@ -48,7 +48,10 @@ type
     procedure btnUpdateHashSamplesClick(Sender: TObject);
     procedure btnGetVersionClick(Sender: TObject);
   private
-    procedure ConfigureUpdateCommon;
+    procedure ConfigureCommon;
+    procedure ConfigureClassic(const AIniKey, AExeName: string);
+    procedure ConfigureReleases(const AAssetName: string);
+    procedure ShowVersion;
     procedure ShowResult(const ATitle, AMsg: string);
   public
   end;
@@ -59,20 +62,60 @@ var
 implementation
 
 uses
-  EnvConfig;
+  EnvConfig,
+  HDUpdate.Internet; // HttpConnectionTimeout / HttpResponseTimeout
+
+const
+  cVERSAO_ATUAL = '1.0.0';
 
 {$R *.fmx}
 
-procedure TForm1.ConfigureUpdateCommon;
+// GlobalUpdate é uma instância única: o que um botão configura continua valendo
+// para o próximo. Por isso todas as opções voltam ao padrão aqui.
+// O idioma fica de fora: quem escolhe são os botões pt-BR / en-US.
+procedure TForm1.ConfigureCommon;
 begin
+  // Timeouts HTTP em ms (opcional)
+  HttpConnectionTimeout := 15000;
+  HttpResponseTimeout   := 60000; // por leitura, não pelo download inteiro
+
   GlobalUpdate
     .GitAuth(True)
     .GitToken(GetGitToken)
-    .GitRepo('Updates')
-    .KillTaskApp(ExtractFileName(ParamStr(0)))
     .GitUserName('Rtrevisan20')
-    .ActualVersion('1.0.0')
-    .ExtractNames(['&ALL']);
+    .GitRepo('Updates')
+    .ActualVersion(cVERSAO_ATUAL)
+    .ExtractNames(['&ALL'])
+    .ExeUpdateApp('Samples.exe')
+    .KillTaskApp(ExtractFileName(ParamStr(0)))
+    .Titulo('')
+    .UseReleases(False)
+    .ReleaseAssetName('')
+    .AssetType(TAssetType.atAuto)
+    .RequireAssetHash(False)
+    .VerifyExtractedFiles(False);
+end;
+
+// Modo clássico: branch master + updates.ini
+procedure TForm1.ConfigureClassic(const AIniKey, AExeName: string);
+begin
+  ConfigureCommon;
+  GlobalUpdate
+    .GitIni('updates.ini')
+    .IniKeyName(AIniKey)
+    .ExeUpdateApp(AExeName);
+end;
+
+// Modo Releases: /releases/latest
+procedure TForm1.ConfigureReleases(const AAssetName: string);
+begin
+  ConfigureCommon;
+  GlobalUpdate
+    .UseReleases(True)
+    // Obrigatório aqui: a release tem mais de um asset com a mesma extensão
+    .ReleaseAssetName(AAssetName)
+    // Confere o SHA-256 do download. Asset sem digest na API é recusado
+    .RequireAssetHash(True);
 end;
 
 procedure TForm1.ShowResult(const ATitle, AMsg: string);
@@ -85,209 +128,113 @@ begin
     .DisplayMessage;
 end;
 
-procedure TForm1.btnCheckVersionClick(Sender: TObject);
+procedure TForm1.ShowVersion;
 var
-  LVersion: string;
+  LVersion: TFileVersion;
 begin
-  ConfigureUpdateCommon;
-  LVersion :=
-    GlobalUpdate
-      .GitIni('updates.ini')
-      .IniKeyName('HDUpdate.Samples')
-      .Language('en-US')
-      .GetVersionUpdate;
+  LVersion := TFileVersion.Create(GlobalUpdate.GetVersionUpdate);
 
-  if LVersion <> '' then
-    ShowResult('Versao Disponivel', 'Nova versao: ' + LVersion)
+  // GetVersionUpdate devolve 0.0.0.0 quando não consegue consultar o servidor
+  if LVersion = TFileVersion.Create('') then
+    ShowResult('Falha na consulta', 'Nao foi possivel obter a versao. Verifique a conexao, o token e o repositorio.')
+  else if LVersion > TFileVersion.Create(cVERSAO_ATUAL) then
+    ShowResult('Versao Disponivel', 'Nova versao: ' + LVersion.ToString)
   else
-    ShowResult('Sem Atualizacao', 'Sistema ja esta na ultima versao.');
+    ShowResult('Sem Atualizacao', 'Sistema ja esta na ultima versao: ' + LVersion.ToString);
 end;
 
+{ Modo clássico }
+
+procedure TForm1.btnCheckVersionClick(Sender: TObject);
+begin
+  ConfigureClassic('HDUpdate.Samples', 'Samples.exe');
+  ShowVersion;
+end;
+
+// UpdateNow já faz tudo: consulta em segundo plano, pergunta se deseja atualizar,
+// avisa que está na última versão e, se a consulta falhar, oferece nova tentativa.
+// Não é preciso chamar GetUpdate/GetVersionUpdate antes (seriam consultas repetidas).
 procedure TForm1.btnUpdateNowClick(Sender: TObject);
 begin
-  // Modo clássico (branch master + updates.ini)
-  ConfigureUpdateCommon;
-  GlobalUpdate
-    .GitIni('updates.ini')
-    .ExeUpdateApp('Samples.exe')
-    .IniKeyName('HDUpdate.Samples');
-
-  if GlobalUpdate.GetUpdate then
-  begin
-    ShowResult('Atualizacao Disponivel', 'Versao: ' + GlobalUpdate.GetVersionUpdate);
-    GlobalUpdate.UpdateNow;
-  end
-  else
-    ShowResult('Sem Atualizacao', 'Sistema ja esta na ultima versao.');
+  ConfigureClassic('HDUpdate.Samples', 'Samples.exe');
+  GlobalUpdate.UpdateNow;
 end;
 
-procedure TForm1.btnUpdateReleasesClick(Sender: TObject);
-begin
-  // Modo Releases (GitHub Releases API) - Item 8
-  ConfigureUpdateCommon;
-  GlobalUpdate
-    .UseReleases(True)              // Item 8: usa /releases/latest
-    .RequireAssetHash(True)         // Item 8: valida SHA-256 do asset
-//    .ReleaseAssetName('Samples.zip') // Item 8: asset especifico
-    .Language('pt-BR');             // Item 9: i18n runtime
-
-  if GlobalUpdate.GetUpdate then
-  begin
-    ShowResult('Release Encontrada', 'Versao: ' + GlobalUpdate.GetVersionUpdate + #13#10 + 'Download URL configurado.');
-    GlobalUpdate.UpdateNow;
-  end
-  else
-    ShowResult('Sem Release Nova', 'Nenhuma release nova disponivel.');
-end;
-
-procedure TForm1.btnUpdateWithHashClick(Sender: TObject);
-begin
-  // Com verificação de hash dos arquivos extraídos - Item 9
-  ConfigureUpdateCommon;
-  GlobalUpdate
-    .UseReleases(True)
-    .RequireAssetHash(True)
-    .VerifyExtractedFiles(True)    // Item 9: valida manifest.json
-    .Language('en-US');
-
-  if GlobalUpdate.GetUpdate then
-  begin
-    ShowResult('Atualizacao com Hash', 'Validacao de hash dos arquivos ativada (manifest.json).');
-    GlobalUpdate.UpdateNow;
-  end
-  else
-    ShowResult('Falha', 'Nenhuma atualizacao ou falha na validacao de hash.');
-end;
-
-procedure TForm1.btnUpdateExeAssetClick(Sender: TObject);
-begin
-  // Exemplo 4: Usando AssetType para preferir .exe (instalador) - Item 10
-  ConfigureUpdateCommon;
-  GlobalUpdate
-    .UseReleases(True)
-    .AssetType(TAssetType.atExe)      // Item 10: prefere instalador .exe
-    .RequireAssetHash(True)           // Exige hash SHA-256
-    .ExeUpdateApp('Samples.exe')
-    .ReleaseAssetName('Samples.exe')
-//    .VerifyExtractedFiles(True)       // Valida manifest.json se for .zip
-    .KillTaskApp(ExtractFileName(ParamStr(0)))
-    .Language('pt-BR');
-
-  if GlobalUpdate.GetUpdate then
-  begin
-    ShowResult('Asset .exe Encontrado',
-      'Instalador .exe detectado.' + #13#10 + 
-      'O instalador sera executado...');
-    GlobalUpdate.UpdateNow;
-  end
-  else
-    ShowResult('Sem Instalador .exe', 'Nenhum instalador .exe encontrado na release.');
-end;
-
+// VerifyExtractedFiles exige um manifest.json no zip (tools\GenerateManifest App.zip).
+// Sem manifest, ou com hash divergente, a atualização é recusada e desfeita.
+// RequireAssetHash não é usado aqui: o modo clássico não tem digest para comparar.
 procedure TForm1.btnUpdateHashConsoleClick(Sender: TObject);
 begin
-  // Com verificação de hash dos arquivos extraídos - Item 9
-  ConfigureUpdateCommon;
+  ConfigureClassic('HDUpdate.Console', 'Console.exe');
   GlobalUpdate
-    .UseReleases(False)
-    .IniKeyName('HDUpdate.Console')
-    .GitIni('updates.ini')
-    .ExeUpdateApp('Console.exe')
-    .RequireAssetHash(True)
-    .VerifyExtractedFiles(True)    // Item 9: valida manifest.json
-    .Language('pt-BR');
-
-  if GlobalUpdate.GetUpdate then
-  begin
-    ShowResult('Atualizacao com Hash', 'Validacao de hash dos arquivos ativada (manifest.json).');
-    GlobalUpdate.UpdateNow;
-  end
-  else
-    ShowResult('Falha', 'Nenhuma atualizacao ou falha na validacao de hash.');
+    .VerifyExtractedFiles(True)
+    .UpdateNow;
 end;
 
 procedure TForm1.btnUpdateHashSamplesClick(Sender: TObject);
 begin
-  // Com verificação de hash dos arquivos extraídos - Item 9
-  ConfigureUpdateCommon;
+  ConfigureClassic('HDUpdate.Samples', 'Samples.exe');
   GlobalUpdate
-    .UseReleases(False)
-    .IniKeyName('HDUpdate.Samples')
-    .GitIni('updates.ini')
-    .ExeUpdateApp('Samples.exe')
-    .RequireAssetHash(True)
-    .VerifyExtractedFiles(True)    // Item 9: valida manifest.json
-    .Language('pt-BR');
+    .VerifyExtractedFiles(True)
+    .UpdateNow;
+end;
 
-  if GlobalUpdate.GetUpdate then
-  begin
-    ShowResult('Atualizacao com Hash', 'Validacao de hash dos arquivos ativada (manifest.json).');
-    GlobalUpdate.UpdateNow;
-  end
-  else
-    ShowResult('Falha', 'Nenhuma atualizacao ou falha na validacao de hash.');
+// Standalone só consulta e abre o ExeUpdateApp, que deve ser um atualizador externo
+procedure TForm1.btnUpdateStandaloneClick(Sender: TObject);
+begin
+  ConfigureClassic('HDUpdate.Samples', 'Samples.exe');
+  GlobalUpdate
+    .Titulo('Atualizacao Standalone')
+    .Standalone;
+end;
+
+{ Modo Releases }
+
+procedure TForm1.btnGetVersionClick(Sender: TObject);
+begin
+  ConfigureReleases('Samples.zip');
+  ShowVersion;
+end;
+
+procedure TForm1.btnUpdateReleasesClick(Sender: TObject);
+begin
+  ConfigureReleases('Samples.zip');
+  GlobalUpdate.UpdateNow;
+end;
+
+// Hash do download (digest da API) + hash de cada arquivo extraído (manifest.json)
+procedure TForm1.btnUpdateWithHashClick(Sender: TObject);
+begin
+  ConfigureReleases('Samples.zip');
+  GlobalUpdate
+    .VerifyExtractedFiles(True)
+    .UpdateNow;
+end;
+
+// Asset .exe: é baixado, conferido pelo digest e executado (não há extração)
+procedure TForm1.btnUpdateExeAssetClick(Sender: TObject);
+begin
+  ConfigureReleases('Samples.exe');
+  GlobalUpdate
+    .AssetType(TAssetType.atExe)
+    .UpdateNow;
 end;
 
 procedure TForm1.btnUpdateZipAssetClick(Sender: TObject);
 begin
-  // Exemplo: Usando AssetType para forçar .zip - Item 10
-  ConfigureUpdateCommon;
+  ConfigureReleases('Samples.zip');
   GlobalUpdate
-    .UseReleases(True)
-    .AssetType(TAssetType.atZip)      // Item 10: força apenas .zip
-    .RequireAssetHash(True)           // Exige hash SHA-256
-    .VerifyExtractedFiles(True)       // Valida manifest.json
-    .KillTaskApp(ExtractFileName(ParamStr(0)))
-    .Language('pt-BR');
-
-  if GlobalUpdate.GetUpdate then
-  begin
-    ShowResult('Asset .zip Encontrado', 
-      'Arquivo .zip detectado na release.' + #13#10 +
-      'Sera extraido automaticamente.');
-    GlobalUpdate.UpdateNow;
-  end
-  else
-    ShowResult('Sem Arquivo .zip', 'Nenhum arquivo .zip encontrado na release.');
+    .AssetType(TAssetType.atZip)
+    .VerifyExtractedFiles(True)
+    .UpdateNow;
 end;
 
-procedure TForm1.btnUpdateStandaloneClick(Sender: TObject);
-begin
-  ConfigureUpdateCommon;
-  GlobalUpdate
-    .GitIni('updates.ini')
-    .IniKeyName('HDUpdate.Samples')
-    .Titulo('Atualizacao Standalone')
-    .KillTaskApp(ExtractFileName(ParamStr(0)))
-    .ExeUpdateApp('Samples.exe');
-
-  if GlobalUpdate.GetUpdate then
-  begin
-    ShowResult('Atualizacao Standalone', 'Versao: ' + GlobalUpdate.GetVersionUpdate);
-    GlobalUpdate.Standalone;
-  end
-  else
-    ShowResult('Sem Atualizacao', 'Sistema ja esta na ultima versao.');
-end;
+{ Idioma }
 
 procedure TForm1.btnLanguagePTClick(Sender: TObject);
 begin
   GlobalUpdate.Language('pt-BR');
   ShowResult('Idioma', 'Idioma alterado para Portugues (pt-BR)');
-end;
-
-procedure TForm1.btnGetVersionClick(Sender: TObject);
-begin
-  // Modo Releases (GitHub Releases API) - Item 8
-  ConfigureUpdateCommon;
-  var LVersion := GlobalUpdate
-    .UseReleases(True)              // Item 8: usa /releases/latest
-    .RequireAssetHash(True)         // Item 8: valida SHA-256 do asset
-//    .ReleaseAssetName('Samples.zip') // Item 8: asset especifico
-    .Language('pt-BR')             // Item 9: i18n runtime
-    .GetVersionUpdate;
-
-  ShowResult('Release Encontrada', 'Versao: ' + LVersion);
 end;
 
 procedure TForm1.btnLanguageENClick(Sender: TObject);

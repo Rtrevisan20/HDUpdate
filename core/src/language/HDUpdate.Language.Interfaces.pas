@@ -58,6 +58,10 @@ type
     function PreparingUpdate      : string;
     // Item 9.18: falha ao lancar o instalador/atualizador
     function LaunchError          : string;
+    // Validacao de hash exigida, mas sem digest/manifest para comparar
+    function HashUnavailable      : string;
+    // Instalador baixado: o app fecha e o instalador abre
+    function InstallerReady       : string;
   end;
 
   IFactoryConsts = interface

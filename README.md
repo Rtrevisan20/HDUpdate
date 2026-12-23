@@ -123,12 +123,22 @@ app errado.
 `atExe` = prefere `.exe` (instalador), `atAuto` = `.zip` com fallback `.exe`.
 
 **`.RequireAssetHash(True)`** (opcional): compara o SHA-256 do arquivo baixado com o
-`digest` informado pela API do GitHub (disponível para assets recentes; asset sem `digest`
-tem a validação pulada).
+`digest` informado pela API do GitHub (disponível para assets recentes). Asset sem `digest`
+é **recusado**. No modo Clássico não há fonte de hash e a opção não tem efeito.
 
 **`.VerifyExtractedFiles(True)`** (opcional): valida o SHA-256 dos arquivos extraídos
 contra o `manifest.json` + raiz do zip (pode ser gerado com `tools\GenerateManifest.exe`
-`App.zip`, que injeta o manifest dentro do zip). Zip sem manifest passa sem validação.
+`App.zip`, que injeta o manifest dentro do zip). Vale para `&ALL` e para extração seletiva.
+A atualização é **recusada**, e os arquivos originais são restaurados, quando o zip não tem
+manifest, quando um hash não confere ou quando um arquivo extraído não está no manifest.
+
+**Timeouts HTTP** (opcional): variáveis globais da unit `HDUpdate.Internet`, em milissegundos:
+`HttpConnectionTimeout` (padrão 15000) e `HttpResponseTimeout` (padrão 60000, por leitura).
+
+## Testes
+
+`tests\HDUpdateTests.dproj` é um app console sem dependências externas e sem uso de rede.
+O `ExitCode` é a quantidade de falhas.
 
 ## Parâmetros Opcionais
 

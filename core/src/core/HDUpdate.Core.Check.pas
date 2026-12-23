@@ -62,6 +62,9 @@ type
     FAssetType        : TAssetType;
     FUpdateInfo       : TUpdateInfo;
     FVerifyExtractedFiles  : Boolean;
+    FChecking         : Integer; // 1 = checagem em andamento (TInterlocked)
+    FCheckFailed      : Boolean;
+    function DoCheck(const AActual: TFileVersion; out AVersion: TFileVersion): Boolean;
   public
     constructor Create;
     destructor Destroy; override;
@@ -71,6 +74,7 @@ type
                               aUpdateCheckProc: TUpdateCheckResultProc);
     function  GetVersionUpdate  : TFileVersion;
     function  CheckUpdate       : boolean;
+    function  CheckFailed       : boolean;
     (*=================================================================*)
     function ActualVersion        (aActualVersion : TFileVersion)     : IModelCheck;
     function GitAuth              (aGitAuth       : Boolean = False)  : IModelCheck;
@@ -94,56 +98,64 @@ type
     function UpdateInfo : TUpdateInfo;
   end;
 
-var
-  FIsChecking: Boolean = False;
-
 implementation
 
 uses
   HDUpdate.Internet.Factory,
-  System.Classes;
+  System.Classes,
+  System.SyncObjs;
 
-function TModelCheck.CheckUpdate: boolean;
+// Consulta unica, usada pela checagem sincrona e pela checagem em thread
+function TModelCheck.DoCheck(const AActual: TFileVersion; out AVersion: TFileVersion): Boolean;
 var
   LVersion: TFileVersion;
   LRelease: TGitHubRelease;
   LUrl, LDigest: string;
 begin
-  if FIsChecking then Exit(False);
-  FIsChecking := True;
-   try
-    if FUseReleases then
+  Result       := False;
+  AVersion     := AActual;
+  FCheckFailed := True;
+
+  if FUpdateInfo.UseReleases then
+  begin
+    if not FModelInternet.GetLatestRelease(LRelease) then Exit;
+    LVersion := LRelease.GetVersion;
+    FUpdateInfo.VersionUpdate := LVersion.ToString;
+    if LVersion > AActual then
     begin
-      if FModelInternet.GetLatestRelease(LRelease) then
+      Result := FModelInternet.GetReleaseAssetUrl(LRelease, FUpdateInfo.ReleaseAssetName, LUrl, LDigest, FUpdateInfo.AssetType);
+      if Result then
       begin
-        LVersion := LRelease.GetVersion;
-        FUpdateInfo.VersionUpdate := LVersion.ToString;
-        if LVersion > FVersionAtual then
-        begin
-          if FModelInternet.GetReleaseAssetUrl(LRelease, FUpdateInfo.ReleaseAssetName, LUrl, LDigest, FUpdateInfo.AssetType) then
-          begin
-            FUpdateInfo.DownloadUrl     := LUrl;
-            FUpdateInfo.ExpectedSHA256  := LDigest;
-            Result := True;
-          end
-          else
-            Result := False;
-        end
-        else
-          Result := False;
-      end
-      else
-        Result := False;
-    end
-    else
-    begin
-      if FModelInternet.GetVersionUpdate(LVersion) then
-       Result := LVersion > FVersionAtual else
-       Result := False;
+        FUpdateInfo.DownloadUrl    := LUrl;
+        FUpdateInfo.ExpectedSHA256 := LDigest;
+      end;
     end;
-   finally
-     FIsChecking := False;
-   end;
+  end
+  else
+  begin
+    if not FModelInternet.GetVersionUpdate(LVersion) then Exit;
+    Result := LVersion > AActual;
+  end;
+
+  AVersion     := LVersion;
+  FCheckFailed := False;
+end;
+
+function TModelCheck.CheckUpdate: boolean;
+var
+  LVersion: TFileVersion;
+begin
+  if TInterlocked.CompareExchange(FChecking, 1, 0) <> 0 then Exit(False);
+  try
+    Result := DoCheck(FVersionAtual, LVersion);
+  finally
+    TInterlocked.Exchange(FChecking, 0);
+  end;
+end;
+
+function TModelCheck.CheckFailed: boolean;
+begin
+  Result := FCheckFailed;
 end;
 
 constructor TModelCheck.Create;
@@ -276,63 +288,35 @@ begin
 end;
 
 procedure TModelCheck.UpdateCheckProc(aVersion: TFileVersion; aUpdateCheckProc: TUpdateCheckResultProc);
+var
+  LKeep: IModelCheck;
 begin
-  if FIsChecking then Exit;
+  if TInterlocked.CompareExchange(FChecking, 1, 0) <> 0 then Exit;
+  LKeep := Self; // mantem o objeto vivo enquanto a thread roda
   TThread.CreateAnonymousThread(
     procedure
-     var
+    var
       LVersion: TFileVersion;
-      LRelease: TGitHubRelease;
-      LUrl, LDigest: string;
+      LAvailable: Boolean;
     begin
-     LVersion := aVersion;
-     FIsChecking := True;
-       try
-        if FUseReleases then
+      try
+        LAvailable := DoCheck(aVersion, LVersion);
+      except
+        LAvailable   := False;
+        LVersion     := aVersion;
+        FCheckFailed := True;
+      end;
+      // Libera antes do callback, para ele poder pedir uma nova checagem
+      TInterlocked.Exchange(FChecking, 0);
+      TThread.Synchronize(nil,
+        procedure
         begin
-          if FModelInternet.GetLatestRelease(LRelease) then
-          begin
-            LVersion := LRelease.GetVersion;
-            FUpdateInfo.VersionUpdate := LVersion.ToString;
-            if LVersion > aVersion then
-            begin
-              if FModelInternet.GetReleaseAssetUrl(LRelease, FUpdateInfo.ReleaseAssetName, LUrl, LDigest, FUpdateInfo.AssetType) then
-              begin
-                FUpdateInfo.DownloadUrl     := LUrl;
-                FUpdateInfo.ExpectedSHA256  := LDigest;
-                TThread.Synchronize(nil,
-                 procedure
-                  begin
-                    aUpdateCheckProc(True, LVersion);
-                  end);
-              end
-              else
-                TThread.Synchronize(nil, procedure begin aUpdateCheckProc(False, LVersion); end);
-            end
-            else
-              TThread.Synchronize(nil, procedure begin aUpdateCheckProc(False, LVersion); end);
-          end
-          else
-            TThread.Synchronize(nil, procedure begin aUpdateCheckProc(False, LVersion); end);
-        end
-        else
-        begin
-          if FModelInternet.GetVersionUpdate(LVersion) then
-            begin
-              TThread.Synchronize(nil,
-               procedure
-                begin
-                  if LVersion > aVersion then
-                    aUpdateCheckProc(True, LVersion) else
-                    aUpdateCheckProc(False, LVersion);
-                end);
-            end;
-        end;
-       finally
-         FIsChecking := False;
-       end;
-     end).Start;
+          aUpdateCheckProc(LAvailable, LVersion);
+        end);
+      LKeep := nil;
+    end).Start;
 end;
+
 function TModelCheck.UpdateInfo: TUpdateInfo;
 begin
   Result := FUpdateInfo;

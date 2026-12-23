@@ -98,6 +98,7 @@ type
     MSG                   : iHDMessageDlg;
     procedure UpdateProc(UpdateAviable: Boolean; Version: TFileVersion);
     procedure CheckStandalone(UpdateAviable: Boolean; Version: TFileVersion);
+    function  AskRetry: Boolean;
   public
     constructor Create;
     destructor Destroy; override;
@@ -148,10 +149,28 @@ begin
   FModelCheck.ActualVersion(TFileVersion.Create(aActualVersion));
 end;
 
+// Sem conexao: antes o usuario via "ultima versao" ou nao via nada
+function THDUpdate.AskRetry: Boolean;
+begin
+  Result :=
+    MSG.MsgTitle(FMessages.MsgTitle)
+     .MsgQuestion('')
+     .MsgBody(FMessages.ConnectionError)
+     .MsgIcon(TiQuestion)
+     .MsgType(TyQuestion)
+     .DisplayQuestion;
+end;
+
 procedure THDUpdate.UpdateProc(UpdateAviable: Boolean; Version: TFileVersion);
 begin
   MSG     := THDMessageDlg.New;
   FMessages := FFactoryConsts.Consts;
+
+  if FModelCheck.CheckFailed then
+  begin
+    if AskRetry then UpdateNow;
+    Exit;
+  end;
 
   if UpdateAviable then
    begin
@@ -176,6 +195,12 @@ procedure THDUpdate.CheckStandalone(UpdateAviable: Boolean; Version: TFileVersio
 begin
   MSG     := THDMessageDlg.New;
   FMessages := FFactoryConsts.Consts;
+
+  if FModelCheck.CheckFailed then
+  begin
+    if AskRetry then Standalone;
+    Exit;
+  end;
 
   if UpdateAviable then
   begin

@@ -84,6 +84,8 @@ type
     procedure UpdateCheckProc(aVersion: TFileVersion; aUpdateCheckProc: TUpdateCheckResultProc);
     function  GetVersionUpdate     : TFileVersion;
     function  CheckUpdate          : boolean;
+    // True = a ultima checagem nao conseguiu consultar o servidor
+    function  CheckFailed          : boolean;
     function UpdateInfo : TUpdateInfo;
     (*=================================================================*)
 

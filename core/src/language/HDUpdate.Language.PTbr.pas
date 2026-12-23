@@ -67,6 +67,8 @@ type
     function WaitingMessage       : string;
     function PreparingUpdate      : string;
     function LaunchError          : string;
+    function HashUnavailable      : string;
+    function InstallerReady       : string;
   end;
 
 implementation
@@ -183,6 +185,16 @@ end;
 function TMessageConstsPTbr.PreparingUpdate: string;
 begin
   Result := 'Estamos preparando a sua atualização!';
+end;
+
+function TMessageConstsPTbr.HashUnavailable: string;
+begin
+  Result := 'Validação de integridade exigida, mas falta o hash: ';
+end;
+
+function TMessageConstsPTbr.InstallerReady: string;
+begin
+  Result := 'Download concluído! Ao clicar em OK, o aplicativo será fechado e o instalador será aberto.';
 end;
 
 function TMessageConstsPTbr.LaunchError: string;

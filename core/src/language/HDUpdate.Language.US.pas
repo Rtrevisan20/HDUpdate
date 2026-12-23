@@ -67,6 +67,8 @@ type
     function WaitingMessage       : string;
     function PreparingUpdate      : string;
     function LaunchError          : string;
+    function HashUnavailable      : string;
+    function InstallerReady       : string;
   end;
 
 implementation
@@ -183,6 +185,16 @@ end;
 function TMessageConstsUS.PreparingUpdate: string;
 begin
   Result := 'We are preparing your update!';
+end;
+
+function TMessageConstsUS.HashUnavailable: string;
+begin
+  Result := 'Integrity check required, but the hash is missing: ';
+end;
+
+function TMessageConstsUS.InstallerReady: string;
+begin
+  Result := 'Download complete! After you click OK, the app will close and the installer will open.';
 end;
 
 function TMessageConstsUS.LaunchError: string;

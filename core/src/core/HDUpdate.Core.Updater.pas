@@ -85,8 +85,14 @@ type
     function  GetDownloadInfo : Boolean; virtual;        // perfect
     function  Download        : Boolean; virtual;        // perfect
     function  Unpacking       : Boolean; virtual;        // perfect
+    function  ExtractPackage(const AFileName: string): Boolean;
+    function  IsRequestedFile(const AName: string): Boolean;
+    function  ReadManifest(AZip: TZipFile): string;
+    function  VerifyExtracted(AExtracted: TStrings; const AManifest: string; AAll: Boolean): Boolean;
+    procedure RollbackFiles;
     procedure DeleteFiles;                               // perfect
     procedure Done; virtual;                             // perfect
+    function  LaunchApp(const AFileName: string): Boolean; virtual;
     procedure CleanOldFiles;                             // Item 9: limpeza de .old
     function  RunInstaller(const AFileName: string): Boolean; // Item 10: roda instalador .exe
     { IUpdateModel }
@@ -110,6 +116,17 @@ uses
   System.JSON,
   System.IOUtils,
   WinApi.ShellAPI;
+
+const
+  cMANIFEST = 'manifest.json';
+
+// 'sha256:ABC...' -> 'abc...'
+function NormalizeSHA256(const AHash: string): string;
+begin
+  Result := AHash.Trim.ToLower;
+  if Result.StartsWith('sha256:') then
+    Result := Result.Substring(7);
+end;
 
 {$HINTS OFF}
 function FileToOld(FileName: string): Boolean;
@@ -143,6 +160,8 @@ begin
 end;
 
 constructor TUpdater.Create(View: IUpdateView; UpdateInfo: TUpdateInfo);
+var
+  LLog: string;
 begin
   FExpectedAssetSHA256 := '';
   FLaunchUpdateApp      := UpdateInfo.ExeUpdateApp; //adicionado por renato trevisan dia 10/06/2024 16:30:00
@@ -172,6 +191,13 @@ begin
   else
     FRootPath := IncludeTrailingPathDelimiter(ExtractFileDir(ParamStr(0)) + PathDelim + UpdateInfo.RootPath);
 
+  // Le o log do ini aqui, na thread de atualizacao: dentro do SyncView a requisicao
+  // HTTP rodaria na thread principal e congelaria a interface.
+  // Item 8: em modo Releases nao existe ini para ler.
+  LLog := '';
+  if not FUseReleases then
+    LLog := FInternet.UpdateLog;
+
   // set View
   Self.FView := View;
   SyncView(
@@ -200,10 +226,8 @@ begin
       View.Version := Format(FConsts.Consts.Version, [UpdateInfo.VersionUpdate]);
       // Descricao padrao localizada (o .fmx traz 'Estamos preparando...' chumbado em pt-BR)
       View.UpdateLog := FConsts.Consts.PreparingUpdate;
-      // Item 8: em modo Releases nao existe ini para ler (evita request inutil e AV)
-      if not FUseReleases then
-        if FInternet.UpdateLog <> '' then
-          View.UpdateLog := FInternet.UpdateLog;
+      if LLog <> '' then
+        View.UpdateLog := LLog;
     end
   );
 end;
@@ -224,10 +248,29 @@ begin
   inherited;
 end;
 
+function TUpdater.LaunchApp(const AFileName: string): Boolean;
+begin
+  Result := HDUpdate.Core.Utils.LaunchUpdateApp(AFileName, True);
+end;
+
 procedure TUpdater.Done;
 var
   LLaunched: Boolean;
 begin
+  // 0. Avisa ANTES de abrir o novo executavel/instalador. A mensagem e modal: se o
+  //    lancamento viesse primeiro, o instalador rodaria com este app ainda aberto
+  //    (esperando o OK) e nao conseguiria sobrescrever o .exe em uso.
+  SyncView(
+    procedure
+    begin
+      FView.State := TUpdateState.Done;
+      FView.Status := FConsts.Consts.DoneStatus;
+      if FIsExe then
+        FView.ShowMessage(FConsts.Consts.InstallerReady)
+      else
+        FView.ShowMessage(FConsts.Consts.DoneMessageRestart);
+    end);
+
   // 1. Nao mata o proprio processo.
   //    - Se KillTaskApp aponta para o executavel em execucao, o encerramento e
   //      feito pela auto-terminacao (FRestartApp): Killtask por nome derrubaria o
@@ -238,17 +281,13 @@ begin
      (not SameText(ExtractFileName(FKillTaskApp), ExtractFileName(FLaunchUpdateApp))) then
     HDUpdate.Core.Utils.Killtask(FKillTaskApp);
 
-  // 2. Depois lanca a nova instancia / instalador
+  // 2. Lanca a nova instancia / instalador; em seguida este app se encerra (FRestartApp)
   LLaunched := False;
   SyncView(
     procedure
     begin
-      FView.State := TUpdateState.Done;
-      FView.Status := FConsts.Consts.DoneStatus;
-      LLaunched := HDUpdate.Core.Utils.LaunchUpdateApp(FLaunchUpdateApp, True);
-      if LLaunched then
-        FView.ShowMessage(FConsts.Consts.DoneMessage)
-      else
+      LLaunched := LaunchApp(FLaunchUpdateApp);
+      if not LLaunched then
         FView.ShowMessageError(FConsts.Consts.LaunchError + FLaunchUpdateApp);
     end);
 
@@ -283,6 +322,15 @@ function TUpdater.Download: Boolean;
 var
   LFileName, LAssetHash, LExpected: string;
 begin
+  LExpected := NormalizeSHA256(FExpectedAssetSHA256);
+  // Hash exigido, mas a API nao informou o digest: recusa antes de baixar.
+  // O modo classico nao tem fonte de hash, por isso continua fora desta regra.
+  if FRequireAssetHash and FUseReleases and (LExpected = '') then
+  begin
+    SyncMessageError(FConsts.Consts.HashUnavailable + FUpdateFileName);
+    Exit(False);
+  end;
+
   // View
   SyncView(
     procedure
@@ -311,12 +359,9 @@ begin
             end);
         end);
 
-   if Result and FRequireAssetHash and (FExpectedAssetSHA256 <> '') then
+   if Result and FRequireAssetHash and (LExpected <> '') then
       begin
         LAssetHash := THashSHA2.GetHashStringFromFile(LFileName).ToLower;
-        LExpected := FExpectedAssetSHA256;
-        if LExpected.StartsWith('sha256:') then
-          LExpected := LExpected.Substring(7);
         if not SameText(LAssetHash, LExpected) then
         begin
           try
@@ -337,12 +382,11 @@ const
   CExtractParameter = '&ALL';
 var
   LStringList: TStringList;
-  LFindIndex: integer;
 begin
   LStringList := TStringList.Create;
   try
     LStringList.AddStrings(AStrins);
-    Result := LStringList.Find(CExtractParameter, LFindIndex);
+    Result := LStringList.IndexOf(CExtractParameter) >= 0;
   finally
     FreeAndNil(LStringList);
   end;
@@ -498,28 +542,179 @@ begin
   end;
 end;
 
-function TUpdater.Unpacking: Boolean;
+// Desfaz a extracao: remove o que foi extraido e devolve os originais (.old).
+// Tudo que esta em FRolledBackFiles passou por FileToOld, entao o arquivo que
+// existir com o nome final e novo e pode ser apagado.
+procedure TUpdater.RollbackFiles;
+var
+  I: Integer;
+  LFile: string;
+begin
+  for I := FRolledBackFiles.Count - 1 downto 0 do
+  begin
+    LFile := FRolledBackFiles[I];
+    if FileExists(LFile) then
+      System.SysUtils.DeleteFile(LFile);
+    if FileExists(LFile + '.old') then
+      RenameFile(LFile + '.old', LFile);
+  end;
+  FRolledBackFiles.Clear;
+end;
+
+// Le o manifest.json da raiz do zip direto em memoria ('' = zip sem manifest)
+function TUpdater.ReadManifest(AZip: TZipFile): string;
+var
+  I: Integer;
+  LStream: TStream;
+  LHeader: TZipHeader;
+  LBytes: TBytes;
+begin
+  Result := '';
+  for I := 0 to AZip.FileCount - 1 do
+    if SameText(AZip.FileName[I], cMANIFEST) then
+    begin
+      AZip.Read(I, LStream, LHeader);
+      try
+        LStream.Position := 0;
+        SetLength(LBytes, LStream.Size);
+        if LStream.Size > 0 then
+          LStream.ReadBuffer(LBytes, Length(LBytes));
+        Result := TEncoding.UTF8.GetString(LBytes);
+        // Remove BOM, se houver (JSON gravado por WriteAllText(UTF8) traz BOM)
+        if Result.StartsWith(Chr($FEFF)) then
+          Result := Result.Substring(1);
+      finally
+        LStream.Free;
+      end;
+      Exit;
+    end;
+end;
+
+// Confere os arquivos extraidos com o manifest. Arquivo extraido que nao esta no
+// manifest reprova; com AAll, arquivo listado que nao veio no zip tambem reprova.
+function TUpdater.VerifyExtracted(AExtracted: TStrings; const AManifest: string; AAll: Boolean): Boolean;
+var
+  LJson: TJSONValue;
+  LFiles: TJSONObject;
+  LPair: TJSONPair;
+  LHashes: TDictionary<string, string>;
+  LName, LExpected, LActual: string;
+begin
+  Result := False;
+  LJson := TJSONObject.ParseJSONValue(AManifest);
+  LHashes := TDictionary<string, string>.Create;
+  try
+    if not ((LJson is TJSONObject) and LJson.TryGetValue<TJSONObject>('files', LFiles)) then
+    begin
+      SyncMessageError(FConsts.Consts.HashUnavailable + cMANIFEST);
+      Exit;
+    end;
+
+    for LPair in LFiles do
+      LHashes.AddOrSetValue(NormalizeFileName(LPair.JsonString.Value).ToLower,
+                            NormalizeSHA256(LPair.JsonValue.Value));
+
+    for LName in AExtracted do
+    begin
+      if not LHashes.TryGetValue(LName.ToLower, LExpected) then
+      begin
+        SyncMessageError(FConsts.Consts.HashUnavailable + LName);
+        Exit;
+      end;
+      LActual := THashSHA2.GetHashStringFromFile(FRootPath + LName);
+      if not SameText(LActual, LExpected) then
+      begin
+        SyncMessageError(FConsts.Consts.HashInvalid + LActual);
+        Exit;
+      end;
+    end;
+
+    if AAll then
+      for LName in LHashes.Keys do
+        if AExtracted.IndexOf(LName) < 0 then
+        begin
+          SyncMessageError(FConsts.Consts.HashUnavailable + LName);
+          Exit;
+        end;
+    Result := True;
+  finally
+    LHashes.Free;
+    LJson.Free;
+  end;
+end;
+
+// Extrai o zip. Em False ou excecao, quem chama (Unpacking) desfaz a extracao.
+function TUpdater.ExtractPackage(const AFileName: string): Boolean;
 var
   LZipFile: TZipFile;
-  LForIndex: Integer;
-  LFullFileName: string;
-  LFileName: string;
-  LExeName: string;
-  LManifestJson: string;
-  LManifestObj: TJSONObject;
-  LFilesObj: TJSONObject;
-  LFileHash: string;
-  LExpectedHash: string;
-  LPair: TJSONPair;
-  LStream: TStream;          // fix: leitura do manifest em memoria (sem arquivo temp)
-  LZipHeader: TZipHeader;    // fix
-  LManifestBytes: TBytes;    // fix
-  LExtractedFile: string;
-  LOldFile: string;
-  LFile: string;
-  LExec: string;
+  LExtracted: TStringList;
+  LIndex: Integer;
+  LName, LFullName, LManifest: string;
+  LAll: Boolean;
 begin
-  Result := True;
+  LAll := ExtractAll(FExtractNames);
+  LExtracted := TStringList.Create;
+  LZipFile := TZipFile.Create;
+  try
+    LZipFile.Open(AFileName, TZipMode.zmRead);
+
+    // Sem manifest a validacao pedida e impossivel: recusa antes de tocar nos arquivos
+    if FVerifyExtracted then
+    begin
+      LManifest := ReadManifest(LZipFile);
+      if LManifest = '' then
+      begin
+        SyncMessageError(FConsts.Consts.HashUnavailable + cMANIFEST);
+        Exit(False);
+      end;
+    end;
+
+    for LIndex := 0 to LZipFile.FileCount - 1 do
+    begin
+      LName := NormalizeFileName(LZipFile.FileName[LIndex]);
+      if LAll or IsRequestedFile(LName) then
+      begin
+        LFullName := FRootPath + LName;
+        // Entrada repetida no zip: um segundo FileToOld apagaria o .old original
+        if FRolledBackFiles.IndexOf(LFullName) < 0 then
+        begin
+          if not FileToOld(LFullName) then
+            Exit(False);
+          FRolledBackFiles.Add(LFullName);
+        end;
+        LZipFile.Extract(LIndex, FRootPath);
+        if not (LName.EndsWith(PathDelim) or SameText(LName, cMANIFEST)) then
+          LExtracted.Add(LName);
+      end;
+      // View
+      SyncView(
+        procedure
+        begin
+          FView.Progress(LIndex, LZipFile.FileCount - 1);
+        end);
+    end;
+
+    Result := (not FVerifyExtracted) or VerifyExtracted(LExtracted, LManifest, LAll);
+  finally
+    LZipFile.Free;
+    LExtracted.Free;
+  end;
+end;
+
+function TUpdater.IsRequestedFile(const AName: string): Boolean;
+var
+  LRequested: string;
+begin
+  for LRequested in FExtractNames do
+    if SameText(LRequested, ExtractFileName(AName)) then
+      Exit(True);
+  Result := False;
+end;
+
+function TUpdater.Unpacking: Boolean;
+var
+  LFileName: string;
+begin
   FRolledBackFiles.Clear;
   // View
   SyncView(
@@ -529,8 +724,8 @@ begin
       FView.Status := FConsts.Consts.UnpackingStatus;
     end);
 
-  LExec := GetUpdateFileName;
-  FIsExe := IsExecutableFile(LExec);
+  LFileName := GetUpdateFileName;
+  FIsExe := IsExecutableFile(LFileName);
 
   if FIsExe then
   begin
@@ -540,155 +735,27 @@ begin
       begin
         FView.Status := FConsts.Consts.PreparingInstaller;
       end);
-   FLaunchUpdateApp := LExec;
-   Exit(True);
-  end else
+    FLaunchUpdateApp := LFileName;
+    Exit(True);
+  end;
+
+  Result := False;
+  try
+    Result := ExtractPackage(LFileName);
+  except
+    on E: Exception do
+      // Zip invalido ja e explicado por CorruptedFilesError; o resto (permissao,
+      // disco cheio...) precisa do motivo real
+      if not (E is EZipException) then
+        SyncMessageError(E.Message);
+  end;
+
+  if not Result then
   begin
-    // Unpacking ZIP (lógica existente)
-    LZipFile := TZipFile.Create;
-    try
-      try
-        LZipFile.Open(GetUpdateFileName, TZipMode.zmRead);
-        {Verifica se vai extratir tudo ou nao}
-        if not ExtractAll(FExtractNames) then
-        begin
-          for LForIndex := 0 to LZipFile.FileCount - 1 do
-          begin
-            for LExeName in FExtractNames do
-            begin
-              LFileName := ExtractFileName(NormalizeFileName(LZipFile.FileName[LforIndex]));
-              if LExeName.ToUpper = LFileName.ToUpper then
-              begin
-                LFullFileName := FRootPath + NormalizeFileName(LZipFile.FileName[LforIndex]);
-                if not FileToOld(LFullFileName) then
-                  Exit(False);
-                FRolledBackFiles.Add(LFullFileName);
-
-                LZipFile.Extract(LFileName, FRootPath);
-                Break;
-              end;
-            end;
-            // View
-            SyncView(
-              procedure
-              begin
-                FView.Progress(LForIndex, LZipFile.FileCount - 1);
-              end);
-          end;
-        end else
-        begin
-          // Se vai extrair tudo, primeiro verifica se tem manifest.json para validacao
-          LManifestJson := '';
-          if FVerifyExtracted then
-          begin
-            try
-              // Le o manifest.json direto em memoria via TZipFile.Read.
-              // Antes: GetTempFileName + Extract + ReadAllText(LTempFile) lia o
-              // tmpXXXX.tmp VAZIO (0 bytes) -> LManifestJson = '' e a validacao
-              // de hash era pulada silenciosamente (prova: probe 04/11/2026).
-              for LForIndex := 0 to LZipFile.FileCount - 1 do
-              begin
-                if SameText(ExtractFileName(LZipFile.FileName[LForIndex]), 'manifest.json') then
-                begin
-                  LZipFile.Read(LForIndex, LStream, LZipHeader);
-                  try
-                    LStream.Position := 0;
-                    SetLength(LManifestBytes, LStream.Size);
-                    if LStream.Size > 0 then
-                      LStream.ReadBuffer(LManifestBytes, Length(LManifestBytes));
-                    LManifestJson := TEncoding.UTF8.GetString(LManifestBytes);
-                    // Remove BOM, se houver (JSON gravado por WriteAllText(UTF8) traz BOM)
-                    if LManifestJson.StartsWith(Chr($FEFF)) then
-                      LManifestJson := LManifestJson.Substring(1);
-                  finally
-                    LStream.Free;
-                  end;
-                  Break;
-                end;
-              end;
-            except
-              LManifestJson := '';
-            end;
-          end;
-
-          for LForIndex := 0 to LZipFile.FileCount - 1 do
-          begin
-            LFullFileName := FRootPath + NormalizeFileName(LZipFile.FileName[LforIndex]);
-
-            if not FileToOld(LFullFileName) then
-              Exit(False);
-            FRolledBackFiles.Add(LFullFileName);
-            // View
-            SyncView(
-              procedure
-              begin
-                FView.Progress(LForIndex, LZipFile.FileCount - 1);
-              end);
-          end;
-          LZipFile.ExtractAll(FRootPath);
-
-          // Validacao de hash dos arquivos extraidos (se manifest.json existe)
-          if FVerifyExtracted and (LManifestJson <> '') then
-          begin
-            LManifestObj := TJSONObject.ParseJSONValue(LManifestJson) as TJSONObject;
-            try
-              if LManifestObj <> nil then
-              begin
-                LFilesObj := LManifestObj.GetValue<TJSONObject>('files');
-                if LFilesObj <> nil then
-                begin
-                  for LPair in LFilesObj do
-                  begin
-                    LExpectedHash := LPair.JsonValue.Value;
-                    LExtractedFile := FRootPath + LPair.JsonString.Value;
-                    if FileExists(LExtractedFile) then
-                    begin
-                      LFileHash := THashSHA2.GetHashStringFromFile(LExtractedFile).ToLower;
-                      // Remove prefixo "sha256:" se houver
-                      if LExpectedHash.StartsWith('sha256:') then
-                        LExpectedHash := LExpectedHash.Substring(7);
-                      if not SameText(LFileHash, LExpectedHash) then
-                      begin
-                        SyncMessageError(FConsts.Consts.HashInvalid + LFileHash);
-                        Exit(False);
-                      end;
-                    end;
-                  end;
-                end;
-              end;
-            finally
-              LManifestObj.Free;
-            end;
-          end;
-        end;
-      except
-        on E: Exception do
-        begin
-          // Rollback: restaurar todos os arquivos .old
-          for LFile in FRolledBackFiles do
-          begin
-            LOldFile := LFile + '.old';
-            if FileExists(LOldFile) then
-            begin
-              if FileExists(LFile) then
-                System.SysUtils.DeleteFile(LFile);
-              RenameFile(LOldFile, LFile);
-            end;
-          end;
-          if (E is EZipException) or (E is EFOpenError) then
-          begin
-            // Item 9.7: descarta o arquivo baixado invalido (nao apaga arquivo informado pelo usuario)
-            if FUpdateFile = '' then
-              DeleteFiles;
-            Exit(False);
-          end
-          else
-            raise;
-        end;
-      end;
-    finally
-      LZipFile.Free;
-    end;
+    RollbackFiles;
+    // Item 9.7: descarta o pacote baixado (nao apaga arquivo informado pelo usuario)
+    if FUpdateFile = '' then
+      DeleteFiles;
   end;
 end;
 
@@ -783,12 +850,13 @@ begin
   try
     SyncShowView;
     try
-      TryAgain := False;
       repeat
         // Unpacking
         if Unpacking then
-          Done
-        else
+        begin
+          TryAgain := False;
+          Done;
+        end else
           TryAgain := SyncErrorMessage(FConsts.Consts.CorruptedFilesError);
       until not TryAgain;
     finally
