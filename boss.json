@@ -1,7 +1,7 @@
 {
   "name": "hdupdate",
   "description": "HDUpdate - Auto-update library for Delphi applications",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "homepage": "https://github.com/rtrevisan20/hdupdate",
   "mainsrc": "core/src",
   "projects": [],
